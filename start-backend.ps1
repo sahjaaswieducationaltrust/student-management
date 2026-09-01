@@ -21,5 +21,15 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
+$busy = Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue
+if ($busy) {
+    $owner = Get-Process -Id $busy[0].OwningProcess -ErrorAction SilentlyContinue
+    Write-Host "Port 8000 is already in use by PID $($busy[0].OwningProcess) ($($owner.ProcessName))." -ForegroundColor Red
+    Write-Host "That is usually a backend left running from an earlier session. Stop it with:" -ForegroundColor Yellow
+    Write-Host "    Stop-Process -Id $($busy[0].OwningProcess) -Force" -ForegroundColor Yellow
+    Write-Host "then re-run this script. (Windows reports this as WinError 10013, not 'address in use'.)" -ForegroundColor Yellow
+    exit 1
+}
+
 Write-Host 'API docs: http://127.0.0.1:8000/docs' -ForegroundColor Green
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000

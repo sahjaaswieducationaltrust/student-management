@@ -117,28 +117,32 @@ export default function ReceiptView() {
       </div>
 
       <div className="receipt-sheet">
-        {school.letterhead_file ? (
-          <header className="receipt-letterhead">
+        {/* The banner is what a parent sees on screen and in the PDF they are
+            sent, but on paper it is two-thirds of the ink on the sheet — most
+            of it a solid navy bar. Paper gets the composed masthead instead:
+            same information, set as type. Both are rendered and CSS picks one
+            per medium, so neither view has to fetch anything extra. */}
+        {school.letterhead_file && (
+          <header className="receipt-letterhead no-print">
             <img src={`/${school.letterhead_file}`} alt={school.name} />
           </header>
-        ) : (
-          <header className="receipt-head">
-            <div className="mark">
-              <img src="/hellokids-logo.png" alt="" />
-            </div>
-            <div className="who">
-              <h2>{school.name}</h2>
-              {school.trust && <div className="trust">A unit of {school.trust}</div>}
-              {school.tagline && <div className="tagline">{school.tagline}</div>}
-              <div className="addr">{school.address}</div>
-              <div className="addr">
-                Phone: {school.phone} · {school.email}
-                {school.website ? ` · ${school.website}` : ''}
-              </div>
-            </div>
-            <div className="rule" />
-          </header>
         )}
+        <header className={`receipt-head${school.letterhead_file ? ' print-only' : ''}`}>
+          <div className="mark">
+            <img src="/hellokids-logo.png" alt="" />
+          </div>
+          <div className="who">
+            <h2>{school.name}</h2>
+            {school.trust && <div className="trust">A unit of {school.trust}</div>}
+            {school.tagline && <div className="tagline">{school.tagline}</div>}
+            <div className="addr">{school.address}</div>
+            <div className="addr">
+              Phone: {school.phone} · {school.email}
+              {school.website ? ` · ${school.website}` : ''}
+            </div>
+          </div>
+          <div className="rule" />
+        </header>
 
         <div className={`receipt-title ${payment.cancelled ? 'cancelled' : ''}`}>
           {payment.cancelled ? 'FEE RECEIPT — CANCELLED' : 'FEE RECEIPT'}

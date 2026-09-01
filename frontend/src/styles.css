@@ -467,6 +467,10 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
 }
 .receipt-letterhead img { display: block; width: 100%; height: auto; }
 
+/* Rendered alongside the banner, not instead of it: the banner owns the screen,
+   this masthead owns paper. See the printing block at the foot of the file. */
+.receipt-head.print-only { display: none; }
+
 .receipt-head .trust { font-size: 12.5px; font-weight: 700; color: var(--ink); margin-top: 2px; }
 .receipt-head .tagline {
   font-size: 11px; color: var(--lime-dark); font-weight: 700;
@@ -507,14 +511,6 @@ table.receipt-items tfoot td { background: #fafbfd; font-weight: 700; }
 .receipt-foot .sign { text-align: right; }
 .receipt-foot .sign .line { border-top: 1px solid var(--ink-2); padding-top: 5px; margin-top: 36px; color: var(--ink-2); }
 
-@media print {
-  .sidebar, .topbar, .no-print { display: none !important; }
-  body, .page, .app-shell { background: #fff; padding: 0; margin: 0; }
-  .page { padding: 0; }
-  .receipt-sheet { border: 0; box-shadow: none; max-width: 100%; padding: 0; }
-  @page { size: A4; margin: 16mm; }
-}
-
 /* ------------------------------------------------------------------ responsive */
 @media (max-width: 1100px) {
   .grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -534,4 +530,51 @@ table.receipt-items tfoot td { background: #fafbfd; font-weight: 700; }
   .topbar { padding: 12px 16px; }
   .receipt-sheet { padding: 20px; }
   .receipt-meta { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ------------------------------------------------------------------ printing */
+/* Last in the file on purpose: the responsive rules above match while printing
+   too — an A4 text column is only ~690 CSS px, well under the 860px breakpoint —
+   so anything the print sheet needs to undo has to be able to out-rank them. */
+@media print {
+  .sidebar, .topbar, .no-print { display: none !important; }
+  body, .page, .app-shell { background: #fff; padding: 0; margin: 0; }
+  .page { padding: 0; }
+  .receipt-sheet { border: 0; box-shadow: none; max-width: 100%; padding: 0; }
+  @page { size: A4; margin: 14mm; }
+
+  /* The narrow-screen fallback stacks these eight fields into one column, which
+     on paper is half a page of near-empty rows. A sheet of A4 is not a phone:
+     put them back into two columns. */
+  .receipt-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 26px; padding: 10px 14px; }
+
+  /* The banner is ~two-thirds of the ink on a printed sheet, most of it a solid
+     navy bar, so paper gets the composed masthead instead — same information,
+     set as type, at roughly a third of the ink. Screen and the downloadable PDF
+     are untouched and keep the full-colour banner. */
+  .receipt-head.print-only { display: flex; }
+  .receipt-head { flex-direction: row; padding-bottom: 10px; }
+
+  /* These fills cost more ink than every word on the sheet put together, and
+     with the browser's "Background graphics" box unticked they do not print at
+     all — leaving white header type on white paper. Drawn as ruled type instead
+     they cost nothing and come out the same whichever way that box is set. */
+  .receipt-title { background: transparent; border: 1px solid var(--line); }
+  table.receipt-items th {
+    background: transparent; color: var(--brand-dark);
+    border-top: 1px solid var(--ink-2); border-bottom: 1.5px solid var(--ink-2);
+  }
+  table.receipt-items tfoot td { background: transparent; }
+  .receipt-summary .r.total { background: transparent; }
+
+  /* One receipt, one sheet: the rhythm is pulled in so a receipt with several
+     fee lines on it still ends above the fold. */
+  .receipt-title { margin: 10px 0; padding: 6px; }
+  table.receipt-items { margin-top: 12px; }
+  table.receipt-items th, table.receipt-items td { padding: 6px 12px; }
+  .receipt-words { margin-top: 10px; }
+  .receipt-summary { margin-top: 12px; }
+  .receipt-summary .r { padding: 6px 12px; }
+  .receipt-foot { margin-top: 22px; }
+  .receipt-foot .sign .line { margin-top: 24px; }
 }
