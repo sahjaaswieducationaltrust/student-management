@@ -31,6 +31,10 @@ async def salary_history_plan(db, through: date):
         if str(oid) in recorded_ids:
             continue
         inserts.append({**row, 'history_key': key, '_id': oid})
+    advances = await db.salary_advances.find({'cancelled': {'$ne': True}}).to_list(None)
+    for row in existing + inserts:
+        if any(a['employee_key'] == row.get('employee_key') and a['schedule'][0]['month'] <= row['salary_month'] for a in advances):
+            raise ValueError('This salary history overlaps an advance recovery period. Record those salary payments through Expenses to apply deductions.')
     return {'existing': existing, 'inserts': inserts, 'through': through}
 
 

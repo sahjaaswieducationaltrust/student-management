@@ -5,6 +5,7 @@ from pymongo.errors import DuplicateKeyError
 
 from ..deps import DbDep, get_current_user, require_roles
 from ..schemas import StaffCreate, StaffOut, StaffUpdate
+from ..services.employment import validate_employment
 from ..services.counters import next_employee_no
 from ..utils import encode_dates, name_sort_key, now_utc, serialize, to_object_id
 
@@ -58,6 +59,7 @@ async def list_departments(db: DbDep):
              dependencies=[ManageOnly])
 async def create_staff(payload: StaffCreate, db: DbDep):
     doc = encode_dates(payload.model_dump(exclude={"employee_no"}))
+    validate_employment(doc)
     doc["employee_no"] = payload.employee_no or await next_employee_no(db)
     doc["created_at"] = now_utc()
     try:
@@ -84,6 +86,12 @@ async def update_staff(staff_id: str, payload: StaffUpdate, db: DbDep):
     updates = encode_dates(payload.model_dump(exclude_none=True))
     if not updates:
         raise HTTPException(status_code=400, detail="Nothing to update")
+    if 'relieving_date' in payload.model_fields_set:
+        updates['relieving_date'] = encode_dates(payload.relieving_date)
+    existing = await db.staff.find_one({"_id": to_object_id(staff_id, "employee id")})
+    if existing is None:
+        raise HTTPException(404, "Employee not found")
+    validate_employment({**existing, **updates})
     updates["updated_at"] = now_utc()
     doc = await db.staff.find_one_and_update(
         {"_id": to_object_id(staff_id, "staff id")},

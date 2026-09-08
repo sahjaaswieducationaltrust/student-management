@@ -12,6 +12,7 @@ from ..schemas import PaymentMode
 from ..services.payments import day_start, day_end
 from ..services.finance import academic_period, income_query, expense_rows, payroll_people, as_date, active_fee_students, agreed_fee_total
 from ..utils import encode_dates, money, now_utc, serialize, to_object_id
+from ..services.advances import lock_employee, payroll_transaction, prepare_salary
 
 Category = Literal['salary', 'activity', 'function', 'purchase', 'rent', 'utilities', 'other']
 
@@ -29,6 +30,7 @@ class ExpenseInput(BaseModel):
     notes: str = Field(default='', max_length=2000)
     status: Literal['paid', 'planned'] = 'paid'
     employee_key: str | None = Field(default=None, pattern=r'^(teacher|staff):[0-9a-fA-F]{24}$')
+    expected_advance_deduction: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
 
     @model_validator(mode='after')
     def validate_payment(self):
@@ -144,12 +146,19 @@ async def financial_summary(db: DbDep, date_from: date | None = None, date_to: d
 
 
 def expense_doc(payload):
-    doc = encode_dates(payload.model_dump())
+    doc = encode_dates(payload.model_dump(exclude={'expected_advance_deduction'}))
     doc['amount'] = float(payload.amount)
+    doc.update(advance_recoveries=[], advance_deduction=0, net_paid=float(payload.amount))
     return doc
 
 
 async def validate_employee(payload, db):
+    if payload.category == 'salary' and not payload.employee_key:
+        matches = [p for p in await payroll_people(db) if p['payee'].strip().casefold() == payload.payee.casefold()]
+        if len(matches) == 1:
+            payload.employee_key = matches[0]['employee_key']
+        elif len(matches) > 1:
+            raise HTTPException(422, 'Select the employee for this salary payment; more than one employee has this name')
     if payload.employee_key:
         kind, employee_id = payload.employee_key.split(':')
         person = await db['teachers' if kind == 'teacher' else 'staff'].find_one({'_id': to_object_id(employee_id)})
@@ -160,30 +169,59 @@ async def validate_employee(payload, db):
 @router.post('', status_code=201, dependencies=[manage])
 async def create_expense(payload: ExpenseInput, db: DbDep, user: CurrentUser):
     await validate_employee(payload, db)
-    doc = {**expense_doc(payload), 'cancelled': False, 'created_at': now_utc(), 'created_by': user['id']}
-    result = await db.expenses.insert_one(doc)
-    doc['_id'] = result.inserted_id
-    return serialize(doc)
+    async def create(session=None):
+        if payload.employee_key:
+            await lock_employee(db, payload.employee_key, session)
+        doc = await prepare_salary(db, expense_doc(payload), session)
+        if doc['advance_deduction'] > 0 and payload.expected_advance_deduction is None:
+            raise HTTPException(409, 'Select the employee and review the salary advance deduction before saving.')
+        if payload.expected_advance_deduction is not None and float(payload.expected_advance_deduction) != doc['advance_deduction']:
+            raise HTTPException(409, 'Advance deductions changed. Refresh the salary preview before saving.')
+        doc.update(cancelled=False, created_at=now_utc(), created_by=user['id'])
+        result = await db.expenses.insert_one(doc, session=session)
+        doc['_id'] = result.inserted_id
+        return serialize(doc)
+    return await payroll_transaction(db, create) if payload.employee_key else await create()
 
 
 @router.put('/{expense_id}', dependencies=[manage])
 async def update_expense(expense_id: str, payload: ExpenseInput, db: DbDep, user: CurrentUser):
     await validate_employee(payload, db)
-    doc = await db.expenses.find_one_and_update(
-        {'_id': to_object_id(expense_id, 'expense id'), 'cancelled': {'$ne': True}},
-        {'$set': {**expense_doc(payload), 'updated_at': now_utc(), 'updated_by': user['id']}},
-        return_document=True)
-    if not doc:
+    original = await db.expenses.find_one({'_id': to_object_id(expense_id), 'cancelled': {'$ne': True}})
+    if not original:
         raise HTTPException(404, 'Active expense not found')
-    return serialize(doc)
+    async def update(session=None):
+        for key in sorted({k for k in [original.get('employee_key'), payload.employee_key] if k}):
+            await lock_employee(db, key, session)
+        old = await db.expenses.find_one({'_id': original['_id'], 'cancelled': {'$ne': True}}, session=session)
+        if not old:
+            raise HTTPException(404, 'Active expense not found')
+        if old.get('advance_recoveries'):
+            raise HTTPException(409, 'This salary contains advance recoveries. Cancel it and record the corrected payment to preserve the recovery history.')
+        changes = await prepare_salary(db, expense_doc(payload), session, exclude_id=expense_id)
+        if changes['advance_deduction'] > 0 and payload.expected_advance_deduction is None:
+            raise HTTPException(409, 'Select the employee and review the salary advance deduction before saving.')
+        if payload.expected_advance_deduction is not None and float(payload.expected_advance_deduction) != changes['advance_deduction']:
+            raise HTTPException(409, 'Advance deductions changed. Refresh the salary preview before saving.')
+        doc = await db.expenses.find_one_and_update({'_id': old['_id']},
+            {'$set': {**changes, 'updated_at': now_utc(), 'updated_by': user['id']}}, return_document=True, session=session)
+        return serialize(doc)
+    return await payroll_transaction(db, update) if original.get('employee_key') or payload.employee_key else await update()
 
 
 @router.post('/{expense_id}/cancel', dependencies=[Depends(require_roles('admin'))])
 async def cancel_expense(expense_id: str, payload: CancelInput, db: DbDep, user: CurrentUser):
-    doc = await db.expenses.find_one_and_update(
-        {'_id': to_object_id(expense_id, 'expense id'), 'cancelled': {'$ne': True}},
-        {'$set': {'cancelled': True, 'cancel_reason': payload.reason,
-                  'cancelled_at': now_utc(), 'cancelled_by': user['id']}}, return_document=True)
-    if not doc:
+    original = await db.expenses.find_one({'_id': to_object_id(expense_id), 'cancelled': {'$ne': True}})
+    if not original:
         raise HTTPException(404, 'Active expense not found')
-    return serialize(doc)
+    async def cancel(session=None):
+        if original.get('employee_key'):
+            await lock_employee(db, original['employee_key'], session)
+        doc = await db.expenses.find_one_and_update(
+            {'_id': original['_id'], 'cancelled': {'$ne': True}},
+            {'$set': {'cancelled': True, 'cancel_reason': payload.reason,
+                      'cancelled_at': now_utc(), 'cancelled_by': user['id']}}, return_document=True, session=session)
+        if not doc:
+            raise HTTPException(404, 'Active expense not found')
+        return serialize(doc)
+    return await payroll_transaction(db, cancel) if original.get('employee_key') else await cancel()

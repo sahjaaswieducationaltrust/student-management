@@ -18,6 +18,7 @@ const blank = {
   designation: 'Class Teacher',
   subjects: '',
   date_of_joining: '',
+  relieving_date: '',
   salary: '',
   status: 'active',
   notes: '',
@@ -34,6 +35,7 @@ function TeacherForm({ teacher, onClose, onSaved }) {
           salary: String(teacher.salary ?? ''),
           date_of_birth: toInputDate(teacher.date_of_birth),
           date_of_joining: toInputDate(teacher.date_of_joining),
+          relieving_date: toInputDate(teacher.relieving_date),
         }
       : blank,
   )
@@ -59,6 +61,7 @@ function TeacherForm({ teacher, onClose, onSaved }) {
         ? form.subjects.split(',').map((s) => s.trim()).filter(Boolean)
         : [],
       date_of_joining: form.date_of_joining || null,
+      relieving_date: form.relieving_date || null,
       salary: Number(form.salary || 0),
       status: form.status,
       notes: form.notes || null,
@@ -128,6 +131,9 @@ function TeacherForm({ teacher, onClose, onSaved }) {
         </Field>
         <Field label="Date of joining">
           <DateInput  value={form.date_of_joining || ''} onChange={set('date_of_joining')} />
+        </Field>
+        <Field label="Relieving date (last working day)" required={form.status === 'inactive'} hint="Salary estimates stop after this month. Existing payments remain in Expenses; record missing payments there.">
+          <DateInput required={form.status === 'inactive'} min={form.date_of_joining || undefined} value={form.relieving_date || ''} onChange={set('relieving_date')} />
         </Field>
         <Field label="Monthly salary">
           <input type="number" min="0" step="0.01" value={form.salary} onChange={set('salary')} />

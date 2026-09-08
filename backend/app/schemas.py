@@ -340,6 +340,7 @@ class TeacherBase(BaseModel):
     designation: str = "Class Teacher"
     subjects: list[str] = []
     date_of_joining: date | None = None
+    relieving_date: date | None = None
     salary: float = Field(default=0, ge=0)
     status: Literal["active", "inactive"] = "active"
     notes: str | None = None
@@ -361,6 +362,7 @@ class TeacherUpdate(BaseModel):
     designation: str | None = None
     subjects: list[str] | None = None
     date_of_joining: date | None = None
+    relieving_date: date | None = None
     salary: float | None = Field(default=None, ge=0)
     status: Literal["active", "inactive"] | None = None
     notes: str | None = None
@@ -396,6 +398,7 @@ class StaffBase(BaseModel):
     designation: str = "Support Staff"
     duties: list[str] = []
     date_of_joining: date | None = None
+    relieving_date: date | None = None
     salary: float = Field(default=0, ge=0)
     emergency_contact: str | None = None
     status: Literal["active", "inactive"] = "active"
@@ -419,6 +422,7 @@ class StaffUpdate(BaseModel):
     designation: str | None = None
     duties: list[str] | None = None
     date_of_joining: date | None = None
+    relieving_date: date | None = None
     salary: float | None = Field(default=None, ge=0)
     emergency_contact: str | None = None
     status: Literal["active", "inactive"] | None = None

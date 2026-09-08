@@ -40,6 +40,7 @@ try {
       if (path === '/api/auth/me') data = { id: 'admin', name: 'Admin', role: 'admin' }
       else if (path === '/api/settings') data = { school_name: 'Test School', currency_symbol: '₹' }
       else if (path === '/api/expenses/summary') data = totals()
+      else if (path === '/api/salary-advances/salary-preview') data = { gross: Number(request.postDataJSON().amount), deduction: 0, net_paid: Number(request.postDataJSON().amount), recoveries: [] }
       else if (path === '/api/expenses/payroll') data = payrollEnabled ? [{ employee_key: employeeKey, payee: 'Teacher', salary: 1000, kind: 'teacher' }] : []
       else if (path === '/api/fees/dues') data = []
       else if (path === '/api/fees/summary') data = { total_collected: 20000, total_receipts: 1, by_month: [], by_mode: [], by_class: [] }

@@ -60,6 +60,7 @@ const blank = {
   designation: '',
   duties: '',
   date_of_joining: '',
+  relieving_date: '',
   salary: '',
   emergency_contact: '',
   status: 'active',
@@ -77,6 +78,7 @@ function StaffForm({ member, onClose, onSaved }) {
           salary: String(member.salary ?? ''),
           date_of_birth: toInputDate(member.date_of_birth),
           date_of_joining: toInputDate(member.date_of_joining),
+          relieving_date: toInputDate(member.relieving_date),
         }
       : blank,
   )
@@ -140,6 +142,7 @@ function StaffForm({ member, onClose, onSaved }) {
         ? form.duties.split(',').map((s) => s.trim()).filter(Boolean)
         : [],
       date_of_joining: form.date_of_joining || null,
+      relieving_date: form.relieving_date || null,
       salary: Number(form.salary || 0),
       emergency_contact: form.emergency_contact || null,
       status: form.status,
@@ -266,6 +269,9 @@ function StaffForm({ member, onClose, onSaved }) {
         </Field>
         <Field label="Date of joining">
           <DateInput  value={form.date_of_joining || ''} onChange={set('date_of_joining')} />
+        </Field>
+        <Field label="Relieving date (last working day)" required={form.status === 'inactive'} hint="Salary estimates stop after this month. Existing payments remain in Expenses; record missing payments there.">
+          <DateInput required={form.status === 'inactive'} min={form.date_of_joining || undefined} value={form.relieving_date || ''} onChange={set('relieving_date')} />
         </Field>
         <Field label="Monthly salary">
           <input type="number" min="0" step="0.01" value={form.salary} onChange={set('salary')} />

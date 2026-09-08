@@ -39,10 +39,11 @@ def agreed_fee_total(students):
 async def payroll_people(db):
     people = []
     for collection, kind in [('teachers', 'teacher'), ('staff', 'staff')]:
-        for person in await db[collection].find({'status': 'active'}).to_list(None):
+        for person in await db[collection].find({}).to_list(None):
             people.append({
                 'employee_key': f'{kind}:{person["_id"]}',
                 'payee': person_name(person.get('first_name'), person.get('last_name')),
+                'status': person.get('status', 'active'), 'relieving_date': person.get('relieving_date'),
                 'employee_no': person.get('employee_no', ''), 'kind': kind,
                 'salary': money(person.get('salary')), 'date_of_joining': person.get('date_of_joining'),
             })
@@ -76,7 +77,10 @@ def salary_allowances(people, recorded, start, end):
         month_end = date(month.year, month.month, monthrange(month.year, month.month)[1])
         for person in people:
             joined = as_date(person.get('date_of_joining')) or year_start
-            if joined > month_end or person['salary'] <= 0:
+            relieved = as_date(person.get('relieving_date'))
+            if person.get('status') == 'inactive' and not relieved:
+                continue
+            if (relieved and month > relieved) or joined > month_end or person['salary'] <= 0:
                 continue
             expense_date = max(month, joined)
             if not start <= expense_date <= end:
@@ -99,7 +103,22 @@ def salary_allowances(people, recorded, start, end):
 
 async def expense_rows(db, start, end):
     from ..utils import serialize
+    from .advances import load_advances, recovery_totals, calculate_recoveries, cents
     recorded = [serialize(r) for r in await db.expenses.find({}).to_list(None)]
     people = await payroll_people(db)
-    scheduled = salary_allowances(people, recorded, start, end)
+    # Forecast earlier allowances too, so a monthly filter does not repeat prior deductions.
+    scheduled = salary_allowances(people, recorded, academic_period()[0], academic_period()[1])
+    advances = await load_advances(db)
+    recovered = recovery_totals(recorded)
+    planned_records = [r for r in recorded if not r.get('cancelled') and r.get('status') == 'planned'
+                       and r.get('category') == 'salary' and r.get('employee_key')
+                       and academic_period()[0] <= as_date(r['paid_on']) <= academic_period()[1]]
+    for row in sorted(scheduled + planned_records, key=lambda r: (r['salary_month'], r['employee_key'], r['id'])):
+        deductions = calculate_recoveries(advances, recovered, row['employee_key'], row['salary_month'], row['amount'])
+        row['advance_deduction'] = money(sum(d['amount'] for d in deductions))
+        row['net_paid'] = money(row['amount'] - row['advance_deduction'])
+        for deduction in deductions:
+            key = deduction['advance_id']
+            recovered[key] = recovered.get(key, 0) + cents(deduction['amount'])
+    scheduled = [r for r in scheduled if start <= as_date(r['paid_on']) <= end]
     return [r for r in recorded if start <= as_date(r['paid_on']) <= end] + scheduled

@@ -228,6 +228,50 @@ Expense API: `GET/POST /api/expenses`, `PUT /api/expenses/{id}`,
 Additional income API: `GET/POST /api/income`, `PUT /api/income/{id}`,
 and `POST /api/income/{id}/cancel`.
 
+## Salary advances and monthly recovery
+
+Open **Finance → Salary Advances → Record advance**, select a teaching or
+non-teaching employee, and enter the amount already given, date, payment mode
+and optional reference/notes. The employee must be active with a saved salary.
+
+Recovery is **20% of the original advance per month**, with no interest, starting
+the month after the advance date. For example, ₹5,000 given in September creates
+₹1,000 installments for October, November, December, January and February.
+The final installment absorbs any rounding difference. Schedules continue
+across academic-year boundaries.
+
+When recording a salary in **Expenses**, select the employee and salary month
+and enter the **gross salary amount**. The payout preview shows the recovery
+and net amount to pay. For a ₹10,000 salary and ₹1,000 recovery, pay ₹9,000;
+saving the paid entry reduces the advance balance by ₹1,000. Partial salaries
+are supported: deductions never exceed the gross amount being settled, and
+any unpaid installment amount carries forward. Multiple advances are recovered
+oldest first. A planned salary only previews recovery; it never changes the
+actual outstanding balance.
+
+The advance register shows amounts paid out, recovered and outstanding, plus
+each installment's progress. Advances are tracked separately from expense
+totals; the full gross salary remains the salary expense, and its net cash
+payout is shown separately. This avoids counting the advance and salary twice.
+
+Admin/staff can record advances. Admins can cancel an incorrect advance only
+before any recovery has been posted. Salary entries with recoveries are corrected
+by cancelling and re-recording, so the history is retained; cancellation restores
+the advance balance. Backdated advances cannot overlap an already posted salary
+recovery period. The salary-history import refuses overlapping advance periods
+so those payments can be recorded with the proper deductions through Expenses.
+
+Linked salary postings and advance changes use **MongoDB transactions** and a
+per-employee revision to prevent simultaneous requests from recovering the same
+installment twice. Use MongoDB Atlas (the current setup) or a replica set;
+standalone local MongoDB needs replica-set configuration for these operations.
+If another payment changes a preview before saving, the app refreshes the
+deduction and asks you to review it again.
+
+API: `GET/POST /api/salary-advances`,
+`POST /api/salary-advances/salary-preview`, and
+`POST /api/salary-advances/{id}/cancel`.
+
 ## How the fee logic works
 
 This is the part worth understanding before you change anything.
@@ -493,3 +537,8 @@ sign in with your existing email and password.
 6. Build the frontend with `npm run build` and serve `frontend/dist` behind
    nginx/IIS, with `/api` reverse-proxied to uvicorn.
 7. Turn on MongoDB authentication and schedule `mongodump` backups.
+# Employee departures and salary history
+
+In Teachers or Staff, edit the employee and enter **Relieving date (last working day)** when setting them inactive. For someone employed from June through August, use their actual August last working date. Automatic salary estimates cover the joining month through the relieving month; existing recorded expenses remain unchanged. The final month is a full monthly estimate, not an automatic prorated settlement.
+
+To capture missing historical payments, open Expenses, select the historical dates, and use **Record payment**, or **Add expense** with the inactive employee selected. Enter the actual gross salary, salary month and payment date. Do not record an already saved payment again. Inactive records without a relieving date remain available for manual payments but generate no automatic salary estimates until their date is supplied. Any saved planned expenses remain in the ledger and should be reviewed separately. Outstanding salary advances remain outstanding until a recovery is recorded.

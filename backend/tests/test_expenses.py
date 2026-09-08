@@ -44,7 +44,9 @@ class Cursor:
     def __init__(self, rows):
         self.rows = deepcopy(rows)
 
-    def sort(self, keys):
+    def sort(self, keys, direction=None):
+        if isinstance(keys, str):
+            keys = [(keys, direction)]
         for key, direction in reversed(keys):
             self.rows.sort(key=lambda r: r[key], reverse=direction < 0)
         return self
@@ -65,21 +67,21 @@ class Collection:
     def __init__(self):
         self.rows = []
 
-    async def insert_one(self, doc):
+    async def insert_one(self, doc, **kwargs):
         doc['_id'] = ObjectId()
         self.rows.append(deepcopy(doc))
         return SimpleNamespace(inserted_id=doc['_id'])
 
-    def find(self, query, *args):
+    def find(self, query, *args, **kwargs):
         return Cursor([r for r in self.rows if matches(r, query)])
 
-    async def find_one(self, query):
+    async def find_one(self, query, **kwargs):
         return next((deepcopy(r) for r in self.rows if matches(r, query)), None)
 
     async def count_documents(self, query):
         return sum(matches(r, query) for r in self.rows)
 
-    async def update_one(self, query, update, upsert=False):
+    async def update_one(self, query, update, upsert=False, **kwargs):
         row = next((r for r in self.rows if matches(r, query)), None)
         if row is not None:
             row.update(deepcopy(update.get('$set', {})))
@@ -93,7 +95,9 @@ class Collection:
     async def find_one_and_update(self, query, update, **kwargs):
         for row in self.rows:
             if matches(row, query):
-                row.update(deepcopy(update['$set']))
+                row.update(deepcopy(update.get('$set', {})))
+                for key, value in update.get('$inc', {}).items():
+                    row[key] = row.get(key, 0) + value
                 return deepcopy(row)
 
     async def aggregate(self, pipeline):
@@ -110,10 +114,31 @@ class Database(SimpleNamespace):
     def __getitem__(self, name):
         return getattr(self, name)
 
+    @property
+    def client(self):
+        return self
+
+    def start_session(self):
+        database = self
+        class Session:
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *args):
+                pass
+            async def with_transaction(self, callback):
+                backup = {k: deepcopy(v.rows) for k, v in vars(database).items() if isinstance(v, Collection)}
+                try:
+                    return await callback(self)
+                except Exception:
+                    for key, rows in backup.items():
+                        getattr(database, key).rows = rows
+                    raise
+        return Session()
+
 
 class ExpenseTests(unittest.TestCase):
     def setUp(self):
-        self.db = Database(expenses=Collection(), payments=Collection(), teachers=Collection(), staff=Collection(), students=Collection(), additional_income=Collection())
+        self.db = Database(expenses=Collection(), payments=Collection(), teachers=Collection(), staff=Collection(), students=Collection(), additional_income=Collection(), salary_advances=Collection())
         self.db.students.rows = [dict(_id=ObjectId(), status='active', fee_plan={'net_payable': 20000})]
         self.user = {'id': 'test-user', 'role': 'admin'}
         app = FastAPI()
