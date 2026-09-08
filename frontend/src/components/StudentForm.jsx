@@ -1,3 +1,4 @@
+import DateInput from './DateInput'
 import { useEffect, useMemo, useState } from 'react'
 import api, { errorMessage } from '../lib/api'
 import {
@@ -249,7 +250,7 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
           <input value={form.last_name || ''} onChange={set('last_name')} placeholder="Sharma" />
         </Field>
         <Field label="Date of birth" required>
-          <input type="date" required max={today()} value={form.date_of_birth} onChange={set('date_of_birth')} />
+          <DateInput  required max={today()} value={form.date_of_birth} onChange={set('date_of_birth')} />
         </Field>
         <Field label="Gender">
           <select value={form.gender} onChange={set('gender')}>
@@ -269,7 +270,7 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
           </select>
         </Field>
         <Field label="Admission date">
-          <input type="date" value={form.admission_date || ''} onChange={set('admission_date')} />
+          <DateInput  value={form.admission_date || ''} onChange={set('admission_date')} />
         </Field>
         <Field
           label="Fee category"
@@ -425,7 +426,7 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
                   </select>
                 </Field>
                 <Field label="Payment date">
-                  <input type="date" max={today()} value={form.initial_date} onChange={set('initial_date')} />
+                  <DateInput  max={today()} value={form.initial_date} onChange={set('initial_date')} />
                 </Field>
                 <Field label="Reference no." hint="Cheque / UPI / transaction reference">
                   <input value={form.initial_reference} onChange={set('initial_reference')} />

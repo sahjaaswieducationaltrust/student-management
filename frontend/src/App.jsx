@@ -6,6 +6,8 @@ import Attendance from './pages/Attendance'
 import Classes from './pages/Classes'
 import Dashboard from './pages/Dashboard'
 import Fees from './pages/Fees'
+import Expenses from './pages/Expenses'
+import Income from './pages/Income'
 import Login from './pages/Login'
 import ReceiptView from './pages/ReceiptView'
 import Receipts from './pages/Receipts'
@@ -44,6 +46,8 @@ export default function App() {
         <Route path="staff" element={<Staff />} />
         <Route path="classes" element={<Classes />} />
         <Route path="fees" element={<Fees />} />
+        <Route path="expenses" element={<Expenses />} />
+        <Route path="income" element={<Income />} />
         <Route path="receipts" element={<Receipts />} />
         <Route path="receipts/:id" element={<ReceiptView />} />
         <Route path="attendance" element={<Attendance />} />

@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useState } from 'react'
+import DateInput from '../components/DateInput'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useToast } from '../components/Toast'
 import { Card, Empty, Loading, StatCard } from '../components/ui'
 import api, { errorMessage } from '../lib/api'
+import FinancialSummary from '../components/FinancialSummary'
+import { useAuth } from '../context/AuthContext'
+import { academicPeriod } from '../lib/finance'
 import { formatDate, modeLabel, money, toInputDate } from '../lib/format'
 
 function monthsAgo(count) {
   const d = new Date()
-  d.setMonth(d.getMonth() - count)
   d.setDate(1)
+  d.setMonth(d.getMonth() - count)
   return toInputDate(d)
 }
 
@@ -29,36 +33,48 @@ function downloadCsv(filename, header, rows) {
 
 export default function Reports() {
   const toast = useToast()
-  const [from, setFrom] = useState(monthsAgo(5))
-  const [to, setTo] = useState(toInputDate(new Date()))
+  const { school } = useAuth()
+  const year = academicPeriod(school)
+  const [from, setFrom] = useState(year.from)
+  const [to, setTo] = useState(year.to)
   const [summary, setSummary] = useState(null)
+  const [financial, setFinancial] = useState(null)
   const [dues, setDues] = useState([])
   const [loading, setLoading] = useState(true)
+  const generation = useRef(0)
+  const validPeriod = from && to && from <= to
 
   const load = useCallback(async () => {
+    const current = ++generation.current
+    if (!from || !to || from > to) { setLoading(false); return }
     setLoading(true)
     try {
-      const [s, d] = await Promise.all([
+      const [s, d, f] = await Promise.all([
         api.get('/api/fees/summary', { params: { date_from: from, date_to: to } }),
         api.get('/api/fees/dues'),
+        api.get('/api/expenses/summary', { params: { date_from: from, date_to: to } }),
       ])
+      if (current !== generation.current) return
       setSummary(s.data)
+      setFinancial(f.data)
       setDues(d.data)
     } catch (err) {
-      toast.error(errorMessage(err))
+      if (current === generation.current) {
+        setSummary(null)
+        setFinancial(null)
+        toast.error(errorMessage(err))
+      }
     } finally {
-      setLoading(false)
+      if (current === generation.current) setLoading(false)
     }
   }, [from, to, toast])
 
   useEffect(() => {
     load()
+    return () => { generation.current++ }
   }, [load])
 
-  if (loading) return <Loading />
-  if (!summary) return <Empty icon="⚠️" title="Could not load reports" />
-
-  const maxMonth = Math.max(1, ...summary.by_month.map((m) => m.amount))
+  const maxMonth = Math.max(1, ...(summary?.by_month || []).map((m) => m.amount))
   const totalDue = dues.reduce((sum, d) => sum + d.balance, 0)
   const totalOverdue = dues.reduce((sum, d) => sum + d.overdue_amount, 0)
 
@@ -92,13 +108,14 @@ export default function Reports() {
         <div className="row">
           <div className="field">
             <label>From</label>
-            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            <DateInput  value={from} onChange={(e) => setFrom(e.target.value)} />
           </div>
           <div className="field">
             <label>To</label>
-            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            <DateInput  value={to} onChange={(e) => setTo(e.target.value)} />
           </div>
           <div className="row" style={{ alignSelf: 'flex-end' }}>
+            <button className="btn" onClick={() => { setFrom(year.from); setTo(year.to) }}>Academic year</button>
             <button className="btn" onClick={() => { setFrom(monthsAgo(0)); setTo(toInputDate(new Date())) }}>
               This month
             </button>
@@ -111,6 +128,9 @@ export default function Reports() {
           </div>
         </div>
       </Card>
+
+      {!validPeriod ? <p className="text-red">Choose a valid date range with From on or before To.</p> : loading ? <Loading /> : !summary ? <Empty title="Could not load reports" action={<button className="btn" onClick={load}>Retry</button>} /> : <>
+      <FinancialSummary summary={financial} />
 
       <div className="grid cols-4">
         <StatCard icon="💰" label="Collected in period" value={money(summary.total_collected, { compact: true })} hint={`${summary.total_receipts} receipts`} />
@@ -252,6 +272,7 @@ export default function Reports() {
           </div>
         )}
       </Card>
+      </>}
     </div>
   )
 }

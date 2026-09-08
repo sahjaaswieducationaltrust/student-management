@@ -20,6 +20,8 @@ const NAV = [
   {
     group: 'Finance',
     items: [
+      { to: '/expenses', label: 'Expenses', icon: '₹' },
+      { to: '/income', label: 'Additional Income', icon: '₹' },
       { to: '/fees', label: 'Collect Fee', icon: '💳' },
       { to: '/receipts', label: 'Receipts', icon: '🧾' },
       { to: '/reports', label: 'Reports', icon: '📊' },
@@ -45,6 +47,8 @@ const TITLES = {
   '/fees': 'Collect Fee',
   '/receipts': 'Fee Receipts',
   '/reports': 'Reports',
+  '/expenses': 'Expenses & Profit',
+  '/income': 'Additional Income',
   '/attendance': 'Daily Attendance',
   '/users': 'User Accounts',
 }

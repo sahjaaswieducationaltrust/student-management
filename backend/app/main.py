@@ -15,6 +15,8 @@ from .routers import (
     classrooms,
     dashboard,
     fees,
+    expenses,
+    income,
     staff,
     students,
     teachers,
@@ -79,6 +81,8 @@ app.include_router(students.router)
 app.include_router(teachers.router)
 app.include_router(staff.router)
 app.include_router(fees.router)
+app.include_router(expenses.router)
+app.include_router(income.router)
 app.include_router(attendance.router)
 
 

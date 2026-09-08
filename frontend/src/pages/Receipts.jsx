@@ -1,3 +1,4 @@
+import DateInput from '../components/DateInput'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useToast } from '../components/Toast'
@@ -81,8 +82,8 @@ export default function Receipts() {
             </option>
           ))}
         </select>
-        <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1) }} style={{ maxWidth: 165 }} title="From date" />
-        <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1) }} style={{ maxWidth: 165 }} title="To date" />
+        <DateInput  value={from} onChange={(e) => { setFrom(e.target.value); setPage(1) }} style={{ maxWidth: 165 }} title="From date" />
+        <DateInput  value={to} onChange={(e) => { setTo(e.target.value); setPage(1) }} style={{ maxWidth: 165 }} title="To date" />
         <button className="btn" onClick={reset}>
           Reset
         </button>

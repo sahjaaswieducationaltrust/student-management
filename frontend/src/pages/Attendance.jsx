@@ -1,3 +1,4 @@
+import DateInput from '../components/DateInput'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useToast } from '../components/Toast'
@@ -120,7 +121,7 @@ export default function Attendance() {
           )}
           <div className="field" style={{ minWidth: 170 }}>
             <label>Date</label>
-            <input type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} />
+            <DateInput  max={today()} value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
           <div className="spacer" />
           {rows.length > 0 && (

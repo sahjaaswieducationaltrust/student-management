@@ -1,3 +1,4 @@
+import DateInput from './DateInput'
 import { useMemo, useState } from 'react'
 import api, { errorMessage } from '../lib/api'
 import {
@@ -167,7 +168,7 @@ export default function PaymentForm({ ledger, onClose, onPaid }) {
             </Field>
           )}
           <Field label="Payment date">
-            <input type="date" max={today()} value={form.paid_on} onChange={(e) => setForm({ ...form, paid_on: e.target.value })} />
+            <DateInput  max={today()} value={form.paid_on} onChange={(e) => setForm({ ...form, paid_on: e.target.value })} />
           </Field>
           <Field
             label="Reference no."
@@ -179,8 +180,7 @@ export default function PaymentForm({ ledger, onClose, onPaid }) {
             label="Next instalment due on"
             hint="Leave blank to keep the automatic schedule"
           >
-            <input
-              type="date"
+            <DateInput
               value={form.next_due_date}
               onChange={(e) => setForm({ ...form, next_due_date: e.target.value })}
             />

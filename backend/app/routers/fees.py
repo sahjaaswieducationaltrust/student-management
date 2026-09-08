@@ -14,6 +14,7 @@ from ..schemas import (
     ReceiptResponse,
 )
 from ..services.fees import summarise
+from ..services.finance import income_query
 from ..services.payments import create_payment
 from ..services.payments import classroom_name as _classroom_name
 from ..services.payments import day_end as _day_end
@@ -309,7 +310,7 @@ async def collection_summary(
     end = date_to or today
     match = {
         "cancelled": {"$ne": True},
-        "paid_on": {"$gte": _day_start(start), "$lte": _day_end(end)},
+        **income_query(start, end),
     }
 
     by_month_cursor = await db.payments.aggregate(

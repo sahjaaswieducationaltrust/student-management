@@ -1,3 +1,4 @@
+import DateInput from '../components/DateInput'
 import { useCallback, useEffect, useState } from 'react'
 import { useToast } from '../components/Toast'
 import { Card, Confirm, Empty, Field, Loading, Modal, StatusBadge } from '../components/ui'
@@ -114,7 +115,7 @@ function TeacherForm({ teacher, onClose, onSaved }) {
           </select>
         </Field>
         <Field label="Date of birth">
-          <input type="date" value={form.date_of_birth || ''} onChange={set('date_of_birth')} />
+          <DateInput  value={form.date_of_birth || ''} onChange={set('date_of_birth')} />
         </Field>
         <Field label="Designation">
           <input value={form.designation} onChange={set('designation')} placeholder="Class Teacher" />
@@ -126,7 +127,7 @@ function TeacherForm({ teacher, onClose, onSaved }) {
           <input value={form.subjects} onChange={set('subjects')} placeholder="Rhymes, Art, Storytelling" />
         </Field>
         <Field label="Date of joining">
-          <input type="date" value={form.date_of_joining || ''} onChange={set('date_of_joining')} />
+          <DateInput  value={form.date_of_joining || ''} onChange={set('date_of_joining')} />
         </Field>
         <Field label="Monthly salary">
           <input type="number" min="0" step="0.01" value={form.salary} onChange={set('salary')} />

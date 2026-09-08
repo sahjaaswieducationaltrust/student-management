@@ -48,6 +48,8 @@ async def _ensure_indexes(db: AsyncDatabase) -> None:
     await db.payments.create_index("receipt_no", unique=True)
     await db.payments.create_index([("student_id", 1), ("paid_on", -1)])
     await db.payments.create_index("paid_on")
+    await db.expenses.create_index([("paid_on", -1), ("category", 1)])
+    await db.additional_income.create_index([("academic_year", 1), ("paid_on", -1)])
     await _migrate_attendance_sessions(db)
     # One mark per child per day *per session*: a child in Nursery who also
     # stays for daycare is marked twice, and the old two-key index made the

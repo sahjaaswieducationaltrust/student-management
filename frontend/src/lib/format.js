@@ -16,9 +16,12 @@ export function money(value, { compact = false } = {}) {
 
 export function formatDate(value, fallback = '—') {
   if (!value) return fallback
+  const parts = typeof value === 'string' && /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(value)
+  if (parts) return `${parts[3]}/${parts[2]}/${parts[1]}`
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return fallback
-  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  const pad = n => String(n).padStart(2, '0')
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`
 }
 
 export function formatDateTime(value, fallback = '—') {

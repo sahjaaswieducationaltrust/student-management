@@ -33,6 +33,8 @@ To use different artwork, drop your file into `backend/app/assets/` and
 | **Receipts** | Sequential receipt numbers (`RCP/2026-27/00001`), amount in words (Indian numbering), print view and PDF download |
 | **Attendance** | Daily class roll call (present / absent / late / holiday), per-child attendance % over 30 days |
 | **Reports** | Collection by month / mode / class, outstanding & overdue dues, CSV export |
+| **Expenses & profit** | Paid salaries with salary month and recipient, activities, functions, goods/items, rent, utilities and other expenses; edit entries, admin cancellation with reason, date/category filters, monthly fee income, expenses and net profit/loss |
+| **Additional income** | Daycare outside existing agreements, special classes, tuition, karate and other charges; received/expected status, backdated entries, academic-year totals, edits and admin cancellation |
 | **Users** | Admin / staff / teacher roles, password change, account enable-disable |
 
 ---
@@ -143,6 +145,88 @@ From the project root, in two terminals:
 ```
 
 ---
+
+## Tracking expenses and profit
+
+Open **Finance → Expenses**, select **Add expense**, and enter the category,
+amount, payment date, recipient and description. Salary entries also require
+the salary month; select the employee and record their payment when it is paid. You can add
+bill/transaction references and notes for purchases or events.
+Use today's date for daily expenses or any previous payment date for backdated
+entries. **Today**, **This month**, and **Academic year** filter the ledger;
+the From/To fields also accept any earlier date range.
+Dates throughout the app display **DD/MM/YYYY**, including selected calendar
+dates. Type `15062026` or `15/06/2026`, or use the calendar button. Dates are
+still sent to the API as `2026-06-15`; impossible dates and disallowed future
+payment dates are rejected.
+
+Saving an expense immediately refreshes the ledger and totals. Admin and staff
+can add/edit expenses; admins can cancel an incorrect entry with a reason.
+Cancelled entries remain available using **Show cancelled** and do not count
+towards paid expenses. Cancelling a salary payment restores the remaining salary
+allowance, because the salary is still budgeted until a replacement payment is recorded.
+
+Saved salaries for active teaching and non-teaching staff automatically contribute
+monthly allowances from **1 June through 30 April**, starting in each employee's
+joining month (a full month's salary, without proration). These are calculated
+from current profile salaries, not persisted payment records. Changing a profile's
+salary or active status recalculates its unpaid allowances, including earlier months.
+Paid entries remain unchanged. **Record payment** on an allowance links the employee
+and salary month; full or partial recorded amounts replace the matching allowance
+instead of adding it twice. Existing name-only salary entries are matched only when
+the recipient name uniquely identifies an active employee.
+
+For confirmed salary history, `python -m app.record_salary_history --through
+YYYY-MM-DD --plan-file tests/_output/salary-history.json` (from `backend`) writes
+a local preview without changing the database. After the cutoff and amounts
+are confirmed, repeat with `--apply` to persist the reviewed entries as paid.
+The operation refuses a changed/missing preview and avoids duplicate imports.
+Imported dates use the scheduled month/start date, with a note to update any
+different actual payment date. Future allowances stay planned; passing time
+alone never marks a salary as paid.
+
+Choose **Planned / future expense** to enter future activities, functions, purchases
+or other costs. Paid and planned totals are shown separately and both contribute
+to total expenses. Allowances are not claims that salary was actually paid.
+
+**Expenses** and **Reports** show an academic-year forecast for **June 2026–April 2027**:
+
+- **Agreed fee income** is the sum of active students' negotiated net fees, using
+  exactly the same calculation as the dashboard's **Expected** amount. Daycare
+  and other components already included in the fee agreement are included once.
+- **Total income = agreed fee income + additional income** for the academic year.
+- **Projected net profit/loss = total income − paid and planned expenses** for
+  the academic year. This includes fees still to be collected.
+
+Fee collections appear separately as payments against the agreed fees; they are
+not added again to total income. Their academic-year total includes advance
+receipts tagged to the year, even if collected before June. Legacy receipts
+without a year tag count by collection date inside the year.
+
+Date filters affect the ledger and monthly activity table, while the annual
+income/expense/profit forecast keeps the whole year. This avoids comparing a full
+year's agreed fees with only a day's expenses. Monthly activity shows fee collections,
+additional income, expenses and the planned portion; annual agreed fees are not
+arbitrarily split into months. The category filter affects only the expense ledger.
+A salary for January paid in February counts in February's activity and reduces
+January's remaining allowance.
+
+Open **Finance → Additional Income** to add tuition, karate, special classes,
+extra daycare or other charges **outside existing student fee agreements**.
+Enter the amount, date, academic year and student/payer. Choose **Expected** for
+an agreed extra charge not received yet, or **Received** when paid. Both count
+in the forecast; edit the same entry when payment arrives to avoid a duplicate.
+Entries can be backdated; expected entries can use future dates. Admin/staff
+can add or edit entries, and admins can cancel mistakes with a reason. Cancelled
+income stays in the ledger and is excluded from totals. These entries do not
+create student fee receipts or change their existing fee agreements.
+
+Expense API: `GET/POST /api/expenses`, `PUT /api/expenses/{id}`,
+`POST /api/expenses/{id}/cancel`, `GET /api/expenses/summary`, and
+`GET /api/expenses/payroll`.
+
+Additional income API: `GET/POST /api/income`, `PUT /api/income/{id}`,
+and `POST /api/income/{id}/cancel`.
 
 ## How the fee logic works
 

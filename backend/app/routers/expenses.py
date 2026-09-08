@@ -1,0 +1,189 @@
+"""Paid/planned expense ledger and academic-year income forecast."""
+from datetime import date
+from decimal import Decimal
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ..config import settings
+from ..deps import CurrentUser, DbDep, get_current_user, require_roles
+from ..schemas import PaymentMode
+from ..services.payments import day_start, day_end
+from ..services.finance import academic_period, income_query, expense_rows, payroll_people, as_date, active_fee_students, agreed_fee_total
+from ..utils import encode_dates, money, now_utc, serialize, to_object_id
+
+Category = Literal['salary', 'activity', 'function', 'purchase', 'rent', 'utilities', 'other']
+
+
+class ExpenseInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    description: str = Field(min_length=1, max_length=250)
+    category: Category
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    paid_on: date
+    payee: str = Field(min_length=1, max_length=150)
+    salary_month: str | None = Field(default=None, pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
+    mode: PaymentMode = PaymentMode.cash
+    reference: str = Field(default='', max_length=150)
+    notes: str = Field(default='', max_length=2000)
+    status: Literal['paid', 'planned'] = 'paid'
+    employee_key: str | None = Field(default=None, pattern=r'^(teacher|staff):[0-9a-fA-F]{24}$')
+
+    @model_validator(mode='after')
+    def validate_payment(self):
+        if self.status == 'paid' and self.paid_on > date.today():
+            raise ValueError('Payment date cannot be in the future')
+        if self.category == 'salary' and not self.salary_month:
+            raise ValueError('Salary month is required for salary expenses')
+        if self.category != 'salary':
+            self.salary_month = None
+            self.employee_key = None
+        return self
+
+
+class CancelInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+router = APIRouter(prefix='/api/expenses', tags=['expenses'], dependencies=[Depends(get_current_user)])
+manage = Depends(require_roles('admin', 'staff'))
+
+
+def period_query(start: date | None, end: date | None) -> dict:
+    if start and end and start > end:
+        raise HTTPException(422, 'From date must be on or before To date')
+    window = {}
+    if start:
+        window['$gte'] = day_start(start)
+    if end:
+        window['$lte'] = day_end(end)
+    return {'paid_on': window} if window else {}
+
+
+@router.get('')
+async def list_expenses(db: DbDep, date_from: date | None = None, date_to: date | None = None,
+                        category: Category | None = None, include_cancelled: bool = False,
+                        page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=200)):
+    start, end = date_from or academic_period()[0], date_to or academic_period()[1]
+    period_query(start, end)
+    rows = [r for r in await expense_rows(db, start, end)
+            if (not category or r['category'] == category) and (include_cancelled or not r.get('cancelled'))]
+    rows.sort(key=lambda r: (as_date(r['paid_on']), r['id']), reverse=True)
+    return {'items': rows[(page - 1) * page_size:page * page_size], 'total': len(rows)}
+
+
+@router.get('/payroll')
+async def payroll(db: DbDep):
+    return await payroll_people(db)
+
+
+async def grouped(collection, query, key):
+    cursor = await collection.aggregate([
+        {'$match': {**query, 'cancelled': {'$ne': True}}},
+        {'$group': {'_id': key, 'amount': {'$sum': '$amount'}}},
+        {'$sort': {'_id': 1}},
+    ])
+    return {r['_id']: money(r['amount']) for r in await cursor.to_list(None)}
+
+
+@router.get('/summary')
+async def financial_summary(db: DbDep, date_from: date | None = None, date_to: date | None = None):
+    start, end = date_from or academic_period()[0], date_to or academic_period()[1]
+    period_query(start, end)
+    year_start, year_end = academic_period()
+    full_year = (start, end) == (year_start, year_end)
+    month_key = {'$dateToString': {'format': '%Y-%m', 'date': '$paid_on'}}
+    year_collections = await grouped(db.payments, income_query(year_start, year_end), month_key)
+    extra_query = {'academic_year': settings.academic_year}
+    year_extra = await grouped(db.additional_income, extra_query, month_key)
+    income = year_collections if full_year else await grouped(db.payments, income_query(start, end), month_key)
+    extra = year_extra if full_year else await grouped(db.additional_income, {**extra_query, **period_query(start, end)}, month_key)
+    annual_rows = await expense_rows(db, year_start, year_end)
+    period_rows = annual_rows if full_year else await expense_rows(db, start, end)
+
+    def expense_totals(rows):
+        expenses, categories, planned_months = {}, {}, {}
+        paid_total = planned_total = 0
+        for row in rows:
+            if row.get('cancelled'):
+                continue
+            month = as_date(row['paid_on']).strftime('%Y-%m')
+            amount = row['amount']
+            expenses[month] = money(expenses.get(month, 0) + amount)
+            categories[row['category']] = money(categories.get(row['category'], 0) + amount)
+            if row.get('status', 'paid') == 'planned':
+                planned_total += amount
+                planned_months[month] = money(planned_months.get(month, 0) + amount)
+            else:
+                paid_total += amount
+        return expenses, categories, planned_months, money(paid_total), money(planned_total)
+
+    _, year_categories, _, paid_total, planned_total = expense_totals(annual_rows)
+    expenses, _, planned_months, period_paid, period_planned = expense_totals(period_rows)
+    agreed = agreed_fee_total(await active_fee_students(db))
+    additional = money(sum(year_extra.values()))
+    total_income = money(agreed + additional)
+    total_expenses = money(paid_total + planned_total)
+    return {
+        'academic_year': settings.academic_year, 'year_from': year_start, 'year_to': year_end,
+        'agreed_fee_income': agreed, 'additional_income': additional,
+        'fees_collected': money(sum(year_collections.values())),
+        'total_income': total_income, 'total_expenses': total_expenses,
+        'net_profit': money(total_income - total_expenses),
+        'paid_expenses': paid_total, 'planned_expenses': planned_total,
+        'date_from': start, 'date_to': end, 'full_year': full_year,
+        'period_expenses': money(period_paid + period_planned),
+        'period_paid_expenses': period_paid, 'period_planned_expenses': period_planned,
+        'by_category': [{'key': k, 'amount': v} for k, v in year_categories.items()],
+        'by_month': [{'month': m, 'collected': income.get(m, 0), 'additional_income': extra.get(m, 0),
+                      'expenses': expenses.get(m, 0), 'planned': planned_months.get(m, 0)}
+                     for m in sorted(income.keys() | extra.keys() | expenses.keys())],
+    }
+
+
+def expense_doc(payload):
+    doc = encode_dates(payload.model_dump())
+    doc['amount'] = float(payload.amount)
+    return doc
+
+
+async def validate_employee(payload, db):
+    if payload.employee_key:
+        kind, employee_id = payload.employee_key.split(':')
+        person = await db['teachers' if kind == 'teacher' else 'staff'].find_one({'_id': to_object_id(employee_id)})
+        if not person:
+            raise HTTPException(422, 'Employee not found')
+
+
+@router.post('', status_code=201, dependencies=[manage])
+async def create_expense(payload: ExpenseInput, db: DbDep, user: CurrentUser):
+    await validate_employee(payload, db)
+    doc = {**expense_doc(payload), 'cancelled': False, 'created_at': now_utc(), 'created_by': user['id']}
+    result = await db.expenses.insert_one(doc)
+    doc['_id'] = result.inserted_id
+    return serialize(doc)
+
+
+@router.put('/{expense_id}', dependencies=[manage])
+async def update_expense(expense_id: str, payload: ExpenseInput, db: DbDep, user: CurrentUser):
+    await validate_employee(payload, db)
+    doc = await db.expenses.find_one_and_update(
+        {'_id': to_object_id(expense_id, 'expense id'), 'cancelled': {'$ne': True}},
+        {'$set': {**expense_doc(payload), 'updated_at': now_utc(), 'updated_by': user['id']}},
+        return_document=True)
+    if not doc:
+        raise HTTPException(404, 'Active expense not found')
+    return serialize(doc)
+
+
+@router.post('/{expense_id}/cancel', dependencies=[Depends(require_roles('admin'))])
+async def cancel_expense(expense_id: str, payload: CancelInput, db: DbDep, user: CurrentUser):
+    doc = await db.expenses.find_one_and_update(
+        {'_id': to_object_id(expense_id, 'expense id'), 'cancelled': {'$ne': True}},
+        {'$set': {'cancelled': True, 'cancel_reason': payload.reason,
+                  'cancelled_at': now_utc(), 'cancelled_by': user['id']}}, return_document=True)
+    if not doc:
+        raise HTTPException(404, 'Active expense not found')
+    return serialize(doc)

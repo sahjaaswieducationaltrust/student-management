@@ -1,3 +1,4 @@
+import DateInput from '../components/DateInput'
 import { useCallback, useEffect, useState } from 'react'
 import { useToast } from '../components/Toast'
 import { Card, Confirm, Empty, Field, Loading, Modal, StatusBadge } from '../components/ui'
@@ -196,7 +197,7 @@ function StaffForm({ member, onClose, onSaved }) {
           </select>
         </Field>
         <Field label="Date of birth">
-          <input type="date" value={form.date_of_birth || ''} onChange={set('date_of_birth')} />
+          <DateInput  value={form.date_of_birth || ''} onChange={set('date_of_birth')} />
         </Field>
         <Field label="Department" required>
           <select
@@ -264,7 +265,7 @@ function StaffForm({ member, onClose, onSaved }) {
           <input value={form.duties} onChange={set('duties')} placeholder="Gate duty, Visitor register" />
         </Field>
         <Field label="Date of joining">
-          <input type="date" value={form.date_of_joining || ''} onChange={set('date_of_joining')} />
+          <DateInput  value={form.date_of_joining || ''} onChange={set('date_of_joining')} />
         </Field>
         <Field label="Monthly salary">
           <input type="number" min="0" step="0.01" value={form.salary} onChange={set('salary')} />

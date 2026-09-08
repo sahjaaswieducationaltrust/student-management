@@ -4,9 +4,11 @@ import { Card, Empty, Loading, StatCard } from '../components/ui'
 import { useToast } from '../components/Toast'
 import api, { errorMessage } from '../lib/api'
 import { formatDate, money } from '../lib/format'
+import { useAuth } from '../context/AuthContext'
 
 export default function Dashboard() {
   const toast = useToast()
+  const { school } = useAuth()
   const [stats, setStats] = useState(null)
   const [loading, setLoading] = useState(true)
 
@@ -48,7 +50,7 @@ export default function Dashboard() {
         />
         <StatCard
           icon="💰"
-          label="Fees collected"
+          label={`Fees collected · ${school.academic_year}`}
           value={money(stats.fees_collected, { compact: true })}
           hint={`${money(stats.collected_this_month, { compact: true })} this month`}
           tone="#e7f6ef"

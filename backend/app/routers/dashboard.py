@@ -6,6 +6,7 @@ from ..config import settings
 from ..deps import DbDep, get_current_user
 from ..schemas import DashboardStats
 from ..utils import encode_dates, money, person_name, serialize
+from ..services.finance import academic_period, income_query, active_fee_students, agreed_fee_total
 
 router = APIRouter(prefix="/api", tags=["dashboard"], dependencies=[Depends(get_current_user)])
 
@@ -26,6 +27,8 @@ async def school_settings():
         "school_website": settings.school_website,
         "currency_symbol": settings.currency_symbol,
         "academic_year": settings.academic_year,
+        "finance_date_from": academic_period()[0],
+        "finance_date_to": academic_period()[1],
         "letterhead_file": settings.letterhead_filename,
         # The enrolment form previews the daycare charge as hours are typed,
         # so it needs the same rates the server prices with.
@@ -58,19 +61,16 @@ async def dashboard(db: DbDep):
     )
     paid_map = {r["_id"]: money(r["total"]) for r in await paid_cursor.to_list(5000)}
 
-    active = await db.students.find(
-        {"status": "active"}, {"fee_plan.net_payable": 1}
-    ).to_list(5000)
-    expected = 0.0
+    active = await active_fee_students(db)
+    expected = agreed_fee_total(active)
     outstanding = 0.0
     for student in active:
         net = money((student.get("fee_plan") or {}).get("net_payable", 0))
-        expected += net
         outstanding += max(0.0, net - paid_map.get(str(student["_id"]), 0.0))
 
     collected_cursor = await db.payments.aggregate(
         [
-            {"$match": {"cancelled": {"$ne": True}}},
+            {"$match": {"cancelled": {"$ne": True}, **income_query(*academic_period())}},
             {
                 "$group": {
                     "_id": None,

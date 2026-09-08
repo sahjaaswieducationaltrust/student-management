@@ -15,10 +15,16 @@ Each exits `0` on success and prints a per-check `OK` / `FAIL` line.
 | File | Covers |
 | --- | --- |
 | `test_fee_logic.py` | Fee plan generation, instalment scheduling, concession spreading, payment allocation, amount-in-words, receipt PDF rendering, OpenAPI route registration. No database required. |
+| `test_expenses.py` | Offline finance API checks: agreed fees (including daycare once), additional income create/edit/receive/cancel, payroll allowances and partial payments, annual versus filtered totals, backdates, validation, roles and pagination. Uses an in-memory database substitute and Starlette's test client (`httpx2` on the installed version; older versions use `httpx`). Run `.\.venv\Scripts\python.exe tests\test_expenses.py`. |
 | `test_e2e_core.py` | Login, roles, classes, enrolment, payments, receipts + PDF, cancellation, attendance, dashboard, reports, validation guard rails. |
 | `test_e2e_fees.py` | Negotiated fee agreement (below / above standard), first instalment collected at enrolment, dues filters and totals, re-negotiating a fee after payments exist. |
 
 ## Safety
+
+Frontend finance smoke test (mocked APIs, no school database): from `frontend`,
+run `npm run build` followed by `node tests/expenses-smoke.mjs`. This checks the
+agreed-fee forecast, additional income entry/edit/cancellation, backdated and
+planned expenses, salary payment replacement, and mobile layout.
 
 The two end-to-end scripts set `MONGODB_DB=preschool_e2e_temp` before importing
 the app, so they run against a **throwaway database on your configured cluster**
