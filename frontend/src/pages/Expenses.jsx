@@ -67,14 +67,15 @@ export default function Expenses() {
     if (busy) return
     setBusy(true)
     try {
-      const payload = { ...form, amount: form.amount, salary_month: form.category === 'salary' ? form.salary_month : null,
+      const payload = { ...form, amount: form.amount, rent_month: form.category === 'rent' ? (form.rent_month || null) : null, salary_month: form.category === 'salary' ? form.salary_month : null,
         expected_advance_deduction: form.category === 'salary' && salaryPreview ? salaryPreview.deduction : undefined }
       if (form.id) await api.put(`/api/expenses/${form.id}`, payload)
       else await api.post('/api/expenses', payload)
       toast.success('Expense saved. Totals updated.')
       // Show the saved payment even when it falls outside the previous filter.
-      setFrom(!from || form.paid_on < from ? `${form.paid_on.slice(0, 7)}-01` : from)
-      setTo(!to || form.paid_on > to ? form.paid_on : to)
+      const ledgerDate = form.category === 'rent' && form.rent_month ? `${form.rent_month}-01` : form.paid_on
+      setFrom(!from || ledgerDate < from ? `${ledgerDate.slice(0, 7)}-01` : from)
+      setTo(!to || ledgerDate > to ? ledgerDate : to)
       setCategory(''); setPage(1); setForm(null)
       setRevision(v => v + 1)
     } catch (err) {
@@ -92,7 +93,7 @@ export default function Expenses() {
     finally { setBusy(false) }
   }
   return <div className="stack">
-    <Card title="Expense ledger dates" subtitle={`Academic year: ${formatDate(year.from)} – ${formatDate(year.to)}. Filter any day, month or previous dates below; the annual forecast is shown separately.`} actions={canManage && <button className="btn primary" onClick={() => setForm(blank())}>+ Add expense</button>}>
+    <Card title="Expense ledger dates" subtitle={`Academic year: ${formatDate(year.from)} – ${formatDate(year.to)}. Rent with a rent month is filtered by the first day of that month; other expenses use their payment date. Filter dates below; the annual forecast is shown separately.`} actions={canManage && <button className="btn primary" onClick={() => setForm(blank())}>+ Add expense</button>}>
       <div className="row">
         <Field label="From"><DateInput aria-label="From"  value={from} onChange={e => { setFrom(e.target.value); setPage(1) }} /></Field>
         <Field label="To"><DateInput aria-label="To"  value={to} onChange={e => { setTo(e.target.value); setPage(1) }} /></Field>
@@ -105,17 +106,21 @@ export default function Expenses() {
     </Card>
     {validPeriod && (loading ? <Loading /> : !data ? <Empty title="Could not load expenses" action={<button className="btn" onClick={load}>Retry</button>} /> : <>
       <FinancialSummary summary={summary} />
-      <Card title="Expense ledger" subtitle="Includes June–April salary allowances from active teaching and non-teaching staff, starting in their joining month. Allowances use current salaries for a full month; paid entries replace the matching allowance. Future costs are planned, not paid.">
-        <div className="row" style={{ marginBottom: 16 }}>
+      <Card title="Expense ledger" subtitle="Includes June–May salary allowances from active teaching and non-teaching staff, starting in their joining month. Allowances use current salaries for a full month; paid entries replace the matching allowance. Future costs are planned, not paid.">
+        <div className="row" style={{ marginBottom: 16, flexWrap: 'wrap' }}>
           <Field label="Category"><select aria-label="Category filter" value={category} onChange={e => { setCategory(e.target.value); setPage(1) }}><option value="">All categories</option>{Object.entries(expenseCategories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
           <label><input type="checkbox" checked={includeCancelled} onChange={e => { setIncludeCancelled(e.target.checked); setPage(1) }} /> Show cancelled</label>
+          <div className="row" style={{ flexWrap: 'wrap' }} aria-label="Expense totals for selected dates">
+            {Object.entries(expenseCategories).filter(([key]) => !category || key === category).map(([key, label]) => <span className="badge" key={key}>{label} = {money(summary?.period_by_category?.find(c => c.key === key)?.amount || 0)}</span>)}
+          </div>
         </div>
+        <p className="small muted">Category totals cover all entries in the selected dates, including paid and planned expenses. Cancelled entries are excluded.</p>
         {!data.items.length ? <Empty title="No expenses found" hint="Add salaries, activities, functions or purchases to start tracking expenses." /> : <div className="table-wrap"><table className="data">
           <thead><tr><th>Expense date</th><th>Expense</th><th>Category</th><th>Recipient</th><th>Mode / reference</th><th className="num">Amount</th><th>Actions</th></tr></thead>
           <tbody>{data.items.map(item => <tr key={item.id}>
             <td className="nowrap">{formatDate(item.paid_on)}</td>
             <td><div className="strong">{item.description}</div><span className="badge">{item.status === 'planned' ? (item.automatic ? 'Salary allowance' : 'Planned') : 'Paid'}</span>{item.notes && <div className="cell-sub">{item.notes}</div>}{item.cancelled && <div className="text-red">Cancelled: {item.cancel_reason}</div>}</td>
-            <td>{expenseCategories[item.category]}{item.salary_month && <div className="cell-sub">Salary: {item.salary_month}</div>}</td><td>{item.payee}</td>
+            <td>{expenseCategories[item.category]}{item.salary_month && <div className="cell-sub">Salary: {item.salary_month}</div>}{item.rent_month && <div className="cell-sub">Rent: {item.rent_month}</div>}</td><td>{item.payee}</td>
             <td>{modeLabel(item.mode)}<div className="cell-sub">{item.reference}</div></td><td className="num strong">{money(item.amount)}{item.advance_deduction > 0 && <div className="cell-sub">Advance recovery: {money(item.advance_deduction)}<br />Net {item.status === 'planned' ? 'to pay' : 'paid'}: {money(item.net_paid)}</div>}</td>
             <td>{!item.cancelled && <div className="row">{canManage && (item.automatic ? <button className="btn sm" onClick={() => setForm({ ...item, id: undefined, status: 'paid', paid_on: today(), notes: '' })}>Record payment</button> : !item.advance_recoveries?.length && <button className="btn sm" onClick={() => setForm({ ...item, paid_on: item.paid_on.slice(0, 10) })}>Edit</button>)}{isAdmin && !item.automatic && <button className="btn sm danger" onClick={() => { setCancel(item); setReason('') }}>Cancel</button>}</div>}</td>
           </tr>)}</tbody>
@@ -134,8 +139,9 @@ export default function Expenses() {
             const person = people.find(p => p.employee_key === e.target.value)
             setForm(f => ({ ...f, employee_key: person?.employee_key || null, payee: person?.payee || f.payee, amount: person?.salary ?? f.amount }))
           }}><option value="">Other / manually entered recipient</option>{people.map(p => <option key={p.employee_key} value={p.employee_key}>{p.payee}{p.status === 'inactive' ? ' (Inactive)' : ''} ({p.kind === 'teacher' ? 'Teacher' : 'Non-teaching'} · {money(p.salary)}/month)</option>)}</select></Field>}
+          {form.category === 'rent' && <Field label="Rent month" hint="Choose the month this rent covers. It determines the expense year and monthly totals, even if payment is later. Leave blank to use the payment date."><input aria-label="Rent month" type="month" min="1000-01" max="9999-12" value={form.rent_month || ''} onChange={e => change('rent_month', e.target.value)} /></Field>}
           {form.category === 'salary' && <Field label="Salary month" required><input aria-label="Salary month" required type="month" value={form.salary_month || ''} onChange={e => change('salary_month', e.target.value)} /></Field>}
-          <Field label="Paid to (employee or supplier)" required><input aria-label="Paid to" required maxLength={150} value={form.payee} onChange={e => change('payee', e.target.value)} /></Field>
+          <Field label={['student_kit', 'franchise_marketing'].includes(form.category) ? 'Franchise / recipient' : 'Paid to (employee or supplier)'} required><input aria-label="Paid to" required maxLength={150} value={form.payee} onChange={e => change('payee', e.target.value)} /></Field>
           <Field label="Payment mode"><select aria-label="Payment mode" value={form.mode} onChange={e => change('mode', e.target.value)}>{['cash', 'upi', 'card', 'cheque', 'bank_transfer'].map(mode => <option key={mode} value={mode}>{modeLabel(mode)}</option>)}</select></Field>
           <Field label="Bill / transaction reference"><input aria-label="Reference" maxLength={150} value={form.reference} onChange={e => change('reference', e.target.value)} /></Field>
         </div>
@@ -145,6 +151,7 @@ export default function Expenses() {
             <p className="small muted">Saving a paid salary applies this recovery. The gross salary remains the expense; the advance is not added again.</p>
           </>}
         </Card>}
+        {['student_kit', 'franchise_marketing'].includes(form.category) && <p className="small muted">{form.category === 'student_kit' ? 'Record uniforms and books together as one Student Kit expense paid by the school to the franchise.' : 'Record the marketing fee paid by the school to the franchise.'} Choose Planned / future expense for an amount still to be paid, then edit the same entry to Paid when settled.</p>}
         <Field label="Description" required><input aria-label="Description" required maxLength={250} placeholder="e.g. September teacher salary or Annual Day decorations" value={form.description} onChange={e => change('description', e.target.value)} /></Field>
         <Field label="Notes"><textarea aria-label="Notes" maxLength={2000} value={form.notes} onChange={e => change('notes', e.target.value)} /></Field>
         <button className="btn primary" disabled={busy || (form.category === 'salary' && form.employee_key && !salaryPreview)}>{busy ? 'Saving...' : 'Save expense'}</button>

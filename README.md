@@ -152,6 +152,11 @@ Open **Finance → Expenses**, select **Add expense**, and enter the category,
 amount, payment date, recipient and description. Salary entries also require
 the salary month; select the employee and record their payment when it is paid. You can add
 bill/transaction references and notes for purchases or events.
+For payments from the school to the franchise, choose **Student Kit (uniforms & books)**
+to record the combined kit cost, or **Franchise marketing fee** for marketing charges.
+Enter the franchise as the recipient. Use **Planned / future expense** for an amount
+still owed, then edit that same entry to **Paid** with the actual payment date when
+settled. Both categories appear in filters and expense/profit totals.
 Use today's date for daily expenses or any previous payment date for backdated
 entries. **Today**, **This month**, and **Academic year** filter the ledger;
 the From/To fields also accept any earlier date range.
@@ -167,7 +172,7 @@ towards paid expenses. Cancelling a salary payment restores the remaining salary
 allowance, because the salary is still budgeted until a replacement payment is recorded.
 
 Saved salaries for active teaching and non-teaching staff automatically contribute
-monthly allowances from **1 June through 30 April**, starting in each employee's
+monthly allowances from **1 June through 31 May**, starting in each employee's
 joining month (a full month's salary, without proration). These are calculated
 from current profile salaries, not persisted payment records. Changing a profile's
 salary or active status recalculates its unpaid allowances, including earlier months.
@@ -189,7 +194,7 @@ Choose **Planned / future expense** to enter future activities, functions, purch
 or other costs. Paid and planned totals are shown separately and both contribute
 to total expenses. Allowances are not claims that salary was actually paid.
 
-**Expenses** and **Reports** show an academic-year forecast for **June 2026–April 2027**:
+**Expenses** and **Reports** show an academic-year forecast for **June 2026–May 2027**:
 
 - **Agreed fee income** is the sum of active students' negotiated net fees, using
   exactly the same calculation as the dashboard's **Expected** amount. Daycare
@@ -542,3 +547,11 @@ sign in with your existing email and password.
 In Teachers or Staff, edit the employee and enter **Relieving date (last working day)** when setting them inactive. For someone employed from June through August, use their actual August last working date. Automatic salary estimates cover the joining month through the relieving month; existing recorded expenses remain unchanged. The final month is a full monthly estimate, not an automatic prorated settlement.
 
 To capture missing historical payments, open Expenses, select the historical dates, and use **Record payment**, or **Add expense** with the inactive employee selected. Enter the actual gross salary, salary month and payment date. Do not record an already saved payment again. Inactive records without a relieving date remain available for manual payments but generate no automatic salary estimates until their date is supplied. Any saved planned expenses remain in the ledger and should be reviewed separately. Outstanding salary advances remain outstanding until a recovery is recorded.
+
+Rent expenses can specify a **Rent month**: April 2027 rent paid in May and May
+2027 rent paid in June both belong to 2026-27 (1 June 2026 through 31 May 2027).
+Rent month controls the year, monthly totals and ledger filtering (using its first
+day); the payment date is retained. Existing rent entries without a rent month
+continue to use payment date: edit them to set the correct rent month. Future
+payments must remain Planned until paid. The extended year also includes May
+salary allowances.

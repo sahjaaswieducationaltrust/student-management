@@ -177,6 +177,38 @@ class ExpenseTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/expenses?include_cancelled=true').json()['total'], 2)
         self.assertEqual(self.client.put('/api/expenses/' + salary['id'], json=self.payload).status_code, 404)
 
+    def test_franchise_expenses_and_kit_settlement(self):
+        kit = self.create(category='student_kit', description='Uniforms and books',
+                          payee='Franchise', amount='5000', status='planned')
+        self.create(category='franchise_marketing', description='Marketing fee',
+                    payee='Franchise', amount='1000')
+        result = self.summary()
+        self.assertEqual((result['planned_expenses'], result['paid_expenses'], result['net_profit']), (5000, 1000, 14000))
+        self.assertEqual({r['key']: r['amount'] for r in result['by_category']},
+                         {'student_kit': 5000, 'franchise_marketing': 1000})
+        for category in ['student_kit', 'franchise_marketing']:
+            response = self.client.get('/api/expenses', params={'category': category})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()['total'], 1)
+            self.assertEqual(response.json()['items'][0]['category'], category)
+        response = self.client.put('/api/expenses/' + kit['id'], json={**kit, 'status': 'paid'})
+        self.assertEqual(response.status_code, 200, response.text)
+        result = self.summary()
+        self.assertEqual((result['planned_expenses'], result['paid_expenses'], result['total_expenses']), (0, 6000, 6000))
+
+    def test_rent_month_keeps_late_payment_in_academic_year(self):
+        self.create(category='rent', amount='1000', status='planned', rent_month='2027-04', paid_on='2027-05-08')
+        may = self.create(category='rent', amount='2000', status='planned', rent_month='2027-05', paid_on='2027-06-07')
+        self.create(category='rent', amount='3000', status='planned', rent_month='2027-06', paid_on='2027-06-07')
+        result = self.summary()
+        self.assertEqual(result['year_to'], '2027-05-31')
+        self.assertEqual(result['total_expenses'], 3000)
+        self.assertEqual({r['month']: r['expenses'] for r in result['by_month']}, {'2027-04': 1000, '2027-05': 2000})
+        rows = self.client.get('/api/expenses', params={'date_from': '2027-05-01', 'date_to': '2027-05-31'}).json()['items']
+        self.assertEqual([r['id'] for r in rows], [may['id']])
+        self.create(category='rent', amount='500', status='planned', paid_on='2027-05-15')
+        self.assertEqual(self.summary()['total_expenses'], 3500)
+
     def test_period_boundaries_and_expense_only_month(self):
         self.db.students.rows = []
         self.create()
@@ -189,6 +221,19 @@ class ExpenseTests(unittest.TestCase):
         self.assertEqual(self.summary(date_from='2024-01-01', date_to='2024-12-31')['period_expenses'], 0)
         for path in ['/api/expenses', '/api/expenses/summary']:
             self.assertEqual(self.client.get(path + '?date_from=2025-02-01&date_to=2025-01-01').status_code, 422)
+
+    def test_period_category_totals_include_planned_exclude_cancelled(self):
+        self.create(category='function', amount='100')
+        self.create(category='rent', amount='200', status='planned')
+        self.create(category='rent', amount='900', paid_on='2026-07-01')
+        cancelled = self.create(category='function', amount='50')
+        self.client.post('/api/expenses/' + cancelled['id'] + '/cancel', json={'reason': 'Duplicate'})
+        result = self.summary(date_from='2026-06-01', date_to='2026-06-30')
+        self.assertEqual({r['key']: r['amount'] for r in result['period_by_category']},
+                         {'function': 100, 'rent': 200})
+        self.assertEqual(sum(r['amount'] for r in result['period_by_category']), result['period_expenses'])
+        self.assertEqual(sum(r['amount'] for r in result['by_category']), result['total_expenses'])
+        self.assertEqual(result['total_expenses'], 1200)
 
     def test_validation(self):
         for changes in [{'amount': '0'}, {'amount': '-1'}, {'amount': 'NaN'}, {'amount': '1.001'},
@@ -225,22 +270,22 @@ class ExpenseTests(unittest.TestCase):
         teacher_id, staff_id = ObjectId(), ObjectId()
         self.db.teachers.rows = [dict(_id=teacher_id, first_name='Meera', salary=10000, status='active')]
         self.db.staff.rows = [dict(_id=staff_id, first_name='Helper', salary=5000, status='active', date_of_joining=day_start(date(2026, 7, 15)))]
-        self.assertEqual(self.summary()['total_expenses'], 11 * 10000 + 10 * 5000)
-        self.assertEqual(self.summary()['planned_expenses'], 160000)
+        self.assertEqual(self.summary()['total_expenses'], 12 * 10000 + 11 * 5000)
+        self.assertEqual(self.summary()['planned_expenses'], 175000)
         self.assertEqual(self.summary()['paid_expenses'], 0)
         rows = self.client.get('/api/expenses?page_size=200').json()['items']
-        self.assertEqual(len(rows), 21)
+        self.assertEqual(len(rows), 23)
         self.assertEqual(len([r for r in rows if r['salary_month'] == '2026-06']), 1)
         payment = self.create(amount='4000', employee_key=f'teacher:{teacher_id}')
-        self.assertEqual(self.summary()['total_expenses'], 160000)
-        self.assertEqual(self.summary()['planned_expenses'], 156000)
+        self.assertEqual(self.summary()['total_expenses'], 175000)
+        self.assertEqual(self.summary()['planned_expenses'], 171000)
         self.assertEqual(self.summary()['paid_expenses'], 4000)
         self.client.post('/api/expenses/' + payment['id'] + '/cancel', json={'reason': 'Incorrect'})
-        self.assertEqual(self.summary()['planned_expenses'], 160000)
+        self.assertEqual(self.summary()['planned_expenses'], 175000)
         # Legacy name-only payments also replace the unique matching employee allowance.
         self.create(amount='10000')
-        self.assertEqual(self.summary()['total_expenses'], 160000)
-        self.assertEqual(self.summary()['planned_expenses'], 150000)
+        self.assertEqual(self.summary()['total_expenses'], 175000)
+        self.assertEqual(self.summary()['planned_expenses'], 165000)
 
     def test_future_planned_cost(self):
         self.create(category='function', status='planned', paid_on='2027-04-10', amount='500')
@@ -328,7 +373,7 @@ class ExpenseTests(unittest.TestCase):
         after = self.summary()
         self.assertEqual(after['total_expenses'], before['total_expenses'])
         self.assertEqual(after['paid_expenses'], 30000)
-        self.assertEqual(after['planned_expenses'], 80000)
+        self.assertEqual(after['planned_expenses'], 90000)
         again = asyncio.run(salary_history_plan(self.db, date(2026, 8, 31)))
         self.assertEqual(describe_plan(again)['total_to_mark_paid'], 0)
         self.assertEqual(asyncio.run(apply_salary_history(self.db, plan, 'test-confirmation'))['created'], 0)

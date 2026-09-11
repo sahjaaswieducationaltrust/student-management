@@ -8,7 +8,7 @@ from ..utils import money, person_name, encode_dates
 
 def academic_period():
     year = int(settings.academic_year.split('-')[0])
-    return date(year, 6, 1), date(year + 1, 4, 30)
+    return date(year, 6, 1), date(year + 1, 5, 31)
 
 
 def income_query(start, end):
@@ -29,6 +29,13 @@ def as_date(value):
 
 async def active_fee_students(db):
     return await db.students.find({'status': 'active'}, {'fee_plan.net_payable': 1}).to_list(None)
+
+
+def expense_date(row):
+    """Rent belongs to its rental month, even when paid in the next year."""
+    if row.get('category') == 'rent' and row.get('rent_month'):
+        return date.fromisoformat(row['rent_month'] + '-01')
+    return as_date(row['paid_on'])
 
 
 def agreed_fee_total(students):
@@ -121,4 +128,4 @@ async def expense_rows(db, start, end):
             key = deduction['advance_id']
             recovered[key] = recovered.get(key, 0) + cents(deduction['amount'])
     scheduled = [r for r in scheduled if start <= as_date(r['paid_on']) <= end]
-    return [r for r in recorded if start <= as_date(r['paid_on']) <= end] + scheduled
+    return [r for r in recorded if start <= expense_date(r) <= end] + scheduled

@@ -13,8 +13,9 @@ from ..services.payments import day_start, day_end
 from ..services.finance import academic_period, income_query, expense_rows, payroll_people, as_date, active_fee_students, agreed_fee_total
 from ..utils import encode_dates, money, now_utc, serialize, to_object_id
 from ..services.advances import lock_employee, payroll_transaction, prepare_salary
+from ..services.finance import expense_date
 
-Category = Literal['salary', 'activity', 'function', 'purchase', 'rent', 'utilities', 'other']
+Category = Literal['salary', 'activity', 'function', 'purchase', 'student_kit', 'franchise_marketing', 'rent', 'utilities', 'other']
 
 
 class ExpenseInput(BaseModel):
@@ -25,6 +26,7 @@ class ExpenseInput(BaseModel):
     paid_on: date
     payee: str = Field(min_length=1, max_length=150)
     salary_month: str | None = Field(default=None, pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
+    rent_month: str | None = Field(default=None, pattern=r'^[1-9]\d{3}-(0[1-9]|1[0-2])$')
     mode: PaymentMode = PaymentMode.cash
     reference: str = Field(default='', max_length=150)
     notes: str = Field(default='', max_length=2000)
@@ -41,6 +43,8 @@ class ExpenseInput(BaseModel):
         if self.category != 'salary':
             self.salary_month = None
             self.employee_key = None
+        if self.category != 'rent':
+            self.rent_month = None
         return self
 
 
@@ -111,7 +115,7 @@ async def financial_summary(db: DbDep, date_from: date | None = None, date_to: d
         for row in rows:
             if row.get('cancelled'):
                 continue
-            month = as_date(row['paid_on']).strftime('%Y-%m')
+            month = expense_date(row).strftime('%Y-%m')
             amount = row['amount']
             expenses[month] = money(expenses.get(month, 0) + amount)
             categories[row['category']] = money(categories.get(row['category'], 0) + amount)
@@ -123,7 +127,7 @@ async def financial_summary(db: DbDep, date_from: date | None = None, date_to: d
         return expenses, categories, planned_months, money(paid_total), money(planned_total)
 
     _, year_categories, _, paid_total, planned_total = expense_totals(annual_rows)
-    expenses, _, planned_months, period_paid, period_planned = expense_totals(period_rows)
+    expenses, period_categories, planned_months, period_paid, period_planned = expense_totals(period_rows)
     agreed = agreed_fee_total(await active_fee_students(db))
     additional = money(sum(year_extra.values()))
     total_income = money(agreed + additional)
@@ -139,6 +143,7 @@ async def financial_summary(db: DbDep, date_from: date | None = None, date_to: d
         'period_expenses': money(period_paid + period_planned),
         'period_paid_expenses': period_paid, 'period_planned_expenses': period_planned,
         'by_category': [{'key': k, 'amount': v} for k, v in year_categories.items()],
+        'period_by_category': [{'key': k, 'amount': v} for k, v in period_categories.items()],
         'by_month': [{'month': m, 'collected': income.get(m, 0), 'additional_income': extra.get(m, 0),
                       'expenses': expenses.get(m, 0), 'planned': planned_months.get(m, 0)}
                      for m in sorted(income.keys() | extra.keys() | expenses.keys())],
