@@ -54,6 +54,7 @@ const blank = {
   agreed_fee: '',
   fee_note: '',
   payment_schedule: 'installments_3',
+  monthly_amount: '',
   collect_initial: false,
   initial_amount: '',
   initial_mode: 'cash',
@@ -139,6 +140,8 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
   const daycareHours = Number(form.daycare_hours || 0)
   const daycareMonthly = form.daycare_enrolled ? daycareHours * daycareRate : 0
 
+  const monthByMonth = form.payment_schedule === 'month_to_month'
+  const monthlyAmount = Number(form.monthly_amount || daycareMonthly || 0)
   const agreedFee = Number(form.agreed_fee || 0)
   const difference = agreedFee - standardFee
   const initialAmount = Number(form.initial_amount || 0)
@@ -147,12 +150,16 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
   const submit = async (event) => {
     event.preventDefault()
 
+    if (!student && !freeSeat && monthByMonth && monthlyAmount <= 0) {
+      setError('Enter the monthly fee for month-by-month billing.')
+      return
+    }
     if (!student && form.collect_initial) {
       if (initialAmount <= 0) {
         setError('Enter the first instalment amount, or untick "Collect first instalment now".')
         return
       }
-      if (agreedFee > 0 && initialAmount > agreedFee) {
+      if (!monthByMonth && agreedFee > 0 && initialAmount > agreedFee) {
         setError(
           `First instalment (${money(initialAmount)}) is more than the total agreed fee (${money(agreedFee)}).`,
         )
@@ -171,7 +178,7 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
       'id', 'admission_no', 'full_name', 'age', 'classroom_name', 'created_at',
       'fee_plan', 'fee_summary', 'fee_category_label', 'next_due_override',
       'initial_receipt',
-      'agreed_fee', 'fee_note', 'payment_schedule', 'collect_initial', 'initial_amount',
+      'agreed_fee', 'fee_note', 'payment_schedule', 'monthly_amount', 'collect_initial', 'initial_amount',
       'initial_mode', 'initial_reference', 'initial_date', 'initial_particulars',
       'daycare_enrolled', 'daycare_hours', 'daycare_rate', 'daycare_note',
       'daycare_note_text',
@@ -191,9 +198,10 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
       : { enrolled: false, hours_per_day: 0 }
 
     if (!student) {
-      if (form.agreed_fee !== '') payload.agreed_fee = agreedFee
+      if (form.agreed_fee !== '' && !monthByMonth) payload.agreed_fee = agreedFee
       if (form.fee_note) payload.fee_note = form.fee_note
       if (!freeSeat && form.payment_schedule) payload.payment_schedule = form.payment_schedule
+      if (!freeSeat && monthByMonth) payload.monthly_amount = monthlyAmount
       if (form.collect_initial && initialAmount > 0) {
         payload.initial_payment = {
           amount: initialAmount,
@@ -352,6 +360,8 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
 
             {!freeSeat && (
               <>
+            {!monthByMonth && (
+              <>
             <Field
               label="Total fee agreed with parents"
               required={!!form.classroom_id}
@@ -380,12 +390,16 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
                 className={difference < 0 ? 'text-green' : difference > 0 ? 'text-red' : ''}
               />
             </Field>
+              </>
+            )}
             <Field
               label="Payment type"
               hint={
-                form.payment_schedule === 'monthly'
-                  ? 'One due each month from the admission month to March'
-                  : 'Spread from the admission date to March — a mid-term joiner gets fewer months'
+                monthByMonth
+                  ? 'Only months that have started and the child attends are charged — use for daycare'
+                  : form.payment_schedule === 'monthly'
+                    ? 'One due each month from the admission month to March'
+                    : 'Spread from the admission date to March — a mid-term joiner gets fewer months'
               }
             >
               <select value={form.payment_schedule} onChange={set('payment_schedule')}>
@@ -396,6 +410,11 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
                 ))}
               </select>
             </Field>
+            {monthByMonth && (
+              <Field label="Monthly fee" required hint={daycareMonthly ? `Daycare below works out to ${money(daycareMonthly)} a month` : 'Charged on the 1st of each month attended'}>
+                <input aria-label="Monthly fee" type="number" min="1" step="0.01" value={form.monthly_amount} onChange={set('monthly_amount')} placeholder={daycareMonthly ? String(daycareMonthly) : '0.00'} />
+              </Field>
+            )}
             <Field label="Reason / note for the agreed fee">
               <input
                 value={form.fee_note}
@@ -462,7 +481,7 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
               </>
             )}
 
-            {agreedFee > 0 && (
+            {agreedFee > 0 && !monthByMonth && (
               <div className="full fee-summary-strip">
                 <div>
                   <span>Total agreed fee</span>

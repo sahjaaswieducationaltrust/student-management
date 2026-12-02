@@ -17,6 +17,8 @@ function FeePlanDialog({ student, ledger, onClose, onSaved }) {
   const currentSchedule = plan.payment_schedule || ''
   const [schedule, setSchedule] = useState(currentSchedule)
   const scheduleChanged = schedule !== currentSchedule
+  const monthByMonth = schedule === 'month_to_month'
+  const [monthly, setMonthly] = useState(String(plan.monthly_amount || student.daycare?.monthly_fee || ''))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -26,7 +28,7 @@ function FeePlanDialog({ student, ledger, onClose, onSaved }) {
 
   const submit = async (event) => {
     event.preventDefault()
-    if (agreedFee < alreadyPaid) {
+    if (!monthByMonth && agreedFee < alreadyPaid) {
       setError(
         `The agreed fee (${money(agreedFee)}) is less than what has already been paid (${money(alreadyPaid)}).`,
       )
@@ -35,12 +37,14 @@ function FeePlanDialog({ student, ledger, onClose, onSaved }) {
     setBusy(true)
     setError('')
     try {
-      const { data } = await api.post(`/api/students/${student.id}/fee-plan`, {
-        use_classroom_structure: true,
-        agreed_fee: agreedFee,
-        discount_reason: reason || null,
-        ...(schedule ? { payment_schedule: schedule } : {}),
-      })
+      const { data } = await api.post(`/api/students/${student.id}/fee-plan`, monthByMonth
+        ? { use_classroom_structure: true, payment_schedule: schedule, monthly_amount: Number(monthly) }
+        : {
+            use_classroom_structure: true,
+            agreed_fee: agreedFee,
+            discount_reason: reason || null,
+            ...(schedule ? { payment_schedule: schedule } : {}),
+          })
       toast.success('Fee plan updated')
       onSaved(data)
     } catch (err) {
@@ -90,17 +94,31 @@ function FeePlanDialog({ student, ledger, onClose, onSaved }) {
           </div>
         </div>
 
-        <Field label="Total fee agreed with parents" required>
-          <input
-            type="number"
-            min="0"
-            step="0.01"
+        {monthByMonth ? (
+          <Field
+            label="Monthly fee"
             required
-            autoFocus
-            value={agreed}
-            onChange={(e) => setAgreed(e.target.value)}
-          />
-        </Field>
+            hint={
+              currentSchedule === 'month_to_month'
+                ? 'A new amount applies from this month; months already charged keep their amount.'
+                : 'Charged only for months that have started and the child attends. No yearly total.'
+            }
+          >
+            <input aria-label="Monthly fee" type="number" min="1" step="0.01" required autoFocus value={monthly} onChange={(e) => setMonthly(e.target.value)} />
+          </Field>
+        ) : (
+          <Field label="Total fee agreed with parents" required>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              required
+              autoFocus
+              value={agreed}
+              onChange={(e) => setAgreed(e.target.value)}
+            />
+          </Field>
+        )}
         <Field
           label="Payment type"
           hint={`Instalments run from ${
@@ -126,15 +144,104 @@ function FeePlanDialog({ student, ledger, onClose, onSaved }) {
             old payment type and will be cleared — the new instalment dates apply instead.
           </div>
         )}
-        <Field label="Reason / note">
-          <input
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="Sibling concession, staff ward, mid-year admission…"
-          />
-        </Field>
+        {!monthByMonth && (
+          <Field label="Reason / note">
+            <input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Sibling concession, staff ward, mid-year admission…"
+            />
+          </Field>
+        )}
       </form>
     </Modal>
+  )
+}
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** Month-by-month billing: mark months attended / not attended, or stop billing. */
+function BillingMonths({ student, ledger, canManage, onSaved }) {
+  const toast = useToast()
+  const [busy, setBusy] = useState('')
+  const plan = student.fee_plan || {}
+  const start = String(plan.billing_start || student.admission_date || '').slice(0, 10)
+  if (!start) return null
+  const endYear = Number(String(plan.academic_year || '').slice(0, 4)) + 1
+  const sessionEnd = `${endYear}-03`
+  const thisMonth = new Date().toISOString().slice(0, 7)
+  const charged = Object.fromEntries((ledger?.installments || []).map((r) => [String(r.due_date).slice(0, 7), r]))
+  const months = []
+  let [y, m] = start.slice(0, 7).split('-').map(Number)
+  while (`${y}-${String(m).padStart(2, '0')}` <= sessionEnd) {
+    months.push(`${y}-${String(m).padStart(2, '0')}`)
+    m += 1; if (m > 12) { m = 1; y += 1 }
+  }
+  const skipped = new Set(plan.skipped_months || [])
+  const call = async (key, path, body, message) => {
+    setBusy(key)
+    try {
+      const { data } = await api.post(`/api/students/${student.id}/${path}`, body)
+      toast.success(message)
+      onSaved(data)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <Card
+      title="Months charged"
+      subtitle={`${money(plan.monthly_amount)} a month, charged on the 1st once the month starts. Mark a month "Not attending" to drop its charge.`}
+      bodyClass="tight"
+      actions={
+        canManage && plan.billing_end ? (
+          <button className="btn sm" disabled={!!busy} onClick={() => call('resume', 'billing-end', { end_month: null }, 'Billing resumed')}>
+            Resume billing
+          </button>
+        ) : null
+      }
+    >
+      <div className="table-wrap">
+      <table className="data">
+        <thead>
+          <tr><th>Month</th><th>Status</th><th className="num">Amount</th>{canManage && <th className="actions">Actions</th>}</tr>
+        </thead>
+        <tbody>
+          {months.map((month) => {
+            const stopped = plan.billing_end && month > plan.billing_end
+            const off = skipped.has(month)
+            const row = charged[month]
+            const started = month <= thisMonth
+            const status = stopped ? 'Stopped' : off ? 'Not attending' : row ? (row.status === 'paid' ? 'Paid' : row.status === 'overdue' ? 'Overdue' : 'Charged') : started ? 'Charged' : 'Upcoming'
+            const tone = { Paid: 'green', Overdue: 'red', Charged: 'amber', Upcoming: '', 'Not attending': '', Stopped: '' }[status]
+            return (
+              <tr key={month}>
+                <td>{MONTH_NAMES[Number(month.slice(5)) - 1]} {month.slice(0, 4)}</td>
+                <td><span className={`badge ${tone}`}>{status}</span></td>
+                <td className="num">{row ? money(row.amount) : stopped || off ? '—' : money(plan.monthly_amount)}</td>
+                {canManage && (
+                  <td className="actions">
+                    {!stopped && (
+                      <button className="btn sm" disabled={!!busy} onClick={() => call(month, 'billing-months', { month, attending: off }, off ? 'Month charged again' : 'Month marked not attending')}>
+                        {off ? 'Attending' : 'Not attending'}
+                      </button>
+                    )}{' '}
+                    {!stopped && month >= thisMonth.slice(0, 7) && month !== plan.billing_end && (
+                      <button className="btn sm" disabled={!!busy} onClick={() => call(`end-${month}`, 'billing-end', { end_month: month }, `Billing stops after ${month}`)}>
+                        Stop after this
+                      </button>
+                    )}
+                  </td>
+                )}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      </div>
+    </Card>
   )
 }
 
@@ -279,6 +386,14 @@ export default function StudentDetail() {
 
       {tab === 'fees' && (
         <div className="stack">
+          {student.fee_plan?.payment_schedule === 'month_to_month' && (
+            <BillingMonths
+              student={student}
+              ledger={ledger}
+              canManage={canManage}
+              onSaved={(data) => { setStudent(data); load() }}
+            />
+          )}
           <Card
             title="Instalment schedule"
             subtitle={[
@@ -297,7 +412,13 @@ export default function StudentDetail() {
               )
             }
           >
-            {!ledger?.installments?.length ? (
+            {!ledger?.installments?.length && student.fee_plan?.payment_schedule === 'month_to_month' ? (
+              <Empty
+                icon="🧸"
+                title="Nothing charged yet"
+                hint="Each month is charged when it starts, while the child is attending."
+              />
+            ) : !ledger?.installments?.length ? (
               <Empty
                 icon="🧾"
                 title="No fee plan yet"

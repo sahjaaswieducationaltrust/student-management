@@ -237,7 +237,13 @@ export default function Students() {
                       </td>
                       <td className="nowrap">
                         {s.payment_type_label || <span className="muted">—</span>}
-                        {s.fee_plan?.installments?.length > 1 && (
+                        {s.fee_plan?.payment_schedule === 'month_to_month' && (
+                          <div className="cell-sub">
+                            {money(s.fee_plan.monthly_amount)}/month
+                            {s.fee_plan.billing_end ? ` · stopped after ${s.fee_plan.billing_end}` : ' · as attending'}
+                          </div>
+                        )}
+                        {s.fee_plan?.payment_schedule !== 'month_to_month' && s.fee_plan?.installments?.length > 1 && (
                           <div className="cell-sub">
                             {s.fee_plan.installments.length} dues till{' '}
                             {formatDate(s.fee_plan.installments[s.fee_plan.installments.length - 1].due_date)}

@@ -134,5 +134,133 @@ class PaymentTypeTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/students", json=body).status_code, 422)
 
 
+class _Collection(Collection):
+    """Adds the update operators the month-by-month endpoints use."""
+
+    async def find_one_and_update(self, query, update, **kwargs):
+        from tests.test_expenses import matches
+        for row in self.rows:
+            if not matches(row, query):
+                continue
+            for key, value in update.get("$set", {}).items():
+                target, *path = key.split(".")
+                if path:
+                    row.setdefault(target, {})[path[0]] = value
+                else:
+                    row[key] = value
+            for key, value in update.get("$addToSet", {}).items():
+                target, field = key.split(".")
+                items = row[target].setdefault(field, [])
+                if value not in items:
+                    items.append(value)
+            for key, value in update.get("$pull", {}).items():
+                target, field = key.split(".")
+                row[target][field] = [v for v in row[target].get(field, []) if v != value]
+            return __import__("copy").deepcopy(row)
+
+
+class FixedDate(date):
+    @classmethod
+    def today(cls):
+        return date(2026, 12, 3)
+
+
+class MonthByMonthTests(PaymentTypeTests):
+    """Daycare charged one month at a time; today is fixed at 3 Dec 2026."""
+
+    def setUp(self):
+        super().setUp()
+        self.db.students = _Collection()
+        self.daycare_id = ObjectId()
+        self.db.classrooms.rows.append(dict(_id=self.daycare_id, name="Daycare", academic_year="2026-27",
+                                            fee_components=[]))
+        from app.services import fees
+        self._real_date = fees.date
+        fees.date = FixedDate
+
+    def tearDown(self):
+        from app.services import fees
+        fees.date = self._real_date
+        super().tearDown()
+
+    def enrol_daycare(self, **extra):
+        body = {**STUDENT, "classroom_id": str(self.daycare_id), "admission_no": f"D{ObjectId()}",
+                "admission_date": "2026-08-01", "payment_schedule": "month_to_month",
+                "monthly_amount": 2100, **extra}
+        response = self.client.post("/api/students", json=body)
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def get(self, child):
+        response = self.client.get(f"/api/students/{child['id']}")
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_only_started_months_are_charged(self):
+        child = self.enrol_daycare()
+        self.assertEqual(child["payment_type_label"], "Month by month")
+        self.assertEqual(child["fee_summary"]["net_payable"], 5 * 2100.0)  # Aug..Dec
+        self.pay(child["id"], 4 * 2100)
+        out = self.get(child)
+        self.assertEqual(out["fee_summary"]["balance"], 2100.0)
+        self.assertEqual(out["fee_summary"]["next_due_date"], "2026-12-01")
+        self.pay(child["id"], 2100)
+        out = self.get(child)
+        self.assertEqual((out["fee_summary"]["balance"], out["fee_summary"]["overdue_amount"]), (0.0, 0.0))
+        # January is shown as coming up, but is not owed and not in the total.
+        self.assertEqual((out["fee_summary"]["next_due_date"], out["fee_summary"]["net_payable"]),
+                         ("2027-01-01", 10500.0))
+
+    def test_not_attending_month_is_not_charged(self):
+        child = self.enrol_daycare()
+        r = self.client.post(f"/api/students/{child['id']}/billing-months",
+                             json={"month": "2026-10", "attending": False})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["fee_summary"]["net_payable"], 4 * 2100.0)
+        self.assertEqual(r.json()["fee_plan"]["skipped_months"], ["2026-10"])
+        r = self.client.post(f"/api/students/{child['id']}/billing-months",
+                             json={"month": "2026-10", "attending": True})
+        self.assertEqual(r.json()["fee_summary"]["net_payable"], 5 * 2100.0)
+
+    def test_stopping_and_leaving_end_billing(self):
+        child = self.enrol_daycare()
+        r = self.client.post(f"/api/students/{child['id']}/billing-end", json={"end_month": "2026-09"})
+        self.assertEqual(r.json()["fee_summary"]["net_payable"], 2 * 2100.0)
+        self.pay(child["id"], 2 * 2100)
+        self.assertIsNone(self.get(child)["fee_summary"]["next_due_date"])  # nothing after September
+        self.client.post(f"/api/students/{child['id']}/billing-end", json={"end_month": None})
+        r = self.client.patch(f"/api/students/{child['id']}", json={"status": "inactive"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["fee_plan"]["billing_end"], "2026-12")
+
+    def test_rate_change_applies_from_this_month(self):
+        child = self.enrol_daycare()
+        r = self.client.post(f"/api/students/{child['id']}/fee-plan",
+                             json={"payment_schedule": "month_to_month", "monthly_amount": 3000})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["fee_summary"]["net_payable"], 4 * 2100.0 + 3000.0)  # Aug-Nov old, Dec new
+
+    def test_switching_existing_plan_keeps_payments(self):
+        child = self.enrol(admission_date="2026-12-02", agreed_fee=12000, payment_schedule="monthly")
+        self.pay(child["id"], 3000)
+        r = self.client.post(f"/api/students/{child['id']}/fee-plan",
+                             json={"payment_schedule": "month_to_month", "monthly_amount": 3000})
+        out = r.json()
+        self.assertEqual((out["fee_summary"]["net_payable"], out["fee_summary"]["total_paid"],
+                          out["fee_summary"]["balance"]), (3000.0, 3000.0, 0.0))
+        self.assertEqual(out["fee_summary"]["next_due_date"], "2027-01-01")
+
+    def test_month_by_month_needs_an_amount(self):
+        body = {**STUDENT, "classroom_id": str(self.daycare_id), "admission_no": "DX",
+                "payment_schedule": "month_to_month"}
+        self.assertEqual(self.client.post("/api/students", json=body).status_code, 422)
+
+    def test_billing_endpoints_refuse_other_plans(self):
+        child = self.enrol(admission_date="2026-06-01", agreed_fee=40000, payment_schedule="installments_3")
+        r = self.client.post(f"/api/students/{child['id']}/billing-months",
+                             json={"month": "2026-10", "attending": False})
+        self.assertEqual(r.status_code, 409)
+
+
 if __name__ == "__main__":
     unittest.main()

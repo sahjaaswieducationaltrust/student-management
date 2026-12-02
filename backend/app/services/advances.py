@@ -38,17 +38,39 @@ def recovery_schedule(amount, issued_on, months=DEFAULT_RECOVERY_MONTHS):
     return spread(cents(amount), next_month(str(issued_on)[:7]), months)
 
 
-def respread_schedule(schedule, new_total, first_month, months):
-    """Keep instalments before ``first_month``; spread the rest of ``new_total`` from it.
+def spread_fixed(total_cents, first_month, per_month):
+    """``per_month`` each month from ``first_month``; the last month takes what is left."""
+    step, remaining = cents(per_month), int(total_cents)
+    month, rows = first_month, []
+    while remaining > 0:
+        part = min(step, remaining)
+        rows.append({'month': month, 'amount': part / 100})
+        remaining -= part
+        month = next_month(month)
+    return rows
 
-    Instalments already due stay as they were (unrecovered ones carry forward as
-    before), so a top-up or a change of months never rewrites recovery history.
+
+def respread_schedule(schedule, new_total, first_month, months=None, recovered_cents=0, per_month=None):
+    """New recovery plan: history as actually recovered, the rest from ``first_month``.
+
+    Months before ``first_month`` keep only what was really taken from salary
+    (oldest instalments first), so recovery history is never rewritten. All
+    that is still owed - including any instalment that was missed - is spread
+    from ``first_month``: ``per_month`` each month, or in ``months`` equal parts.
     """
-    kept = [r for r in schedule if r['month'] < first_month]
+    kept, left = [], int(recovered_cents)
+    for row in schedule:
+        if row['month'] >= first_month or left <= 0:
+            continue
+        take = min(cents(row['amount']), left)
+        kept.append({'month': row['month'], 'amount': take / 100})
+        left -= take
     rest = cents(new_total) - sum(cents(r['amount']) for r in kept)
     if rest <= 0:
         return kept
-    return kept + spread(rest, first_month, months)
+    if per_month:
+        return kept + spread_fixed(rest, first_month, per_month)
+    return kept + spread(rest, first_month, months or DEFAULT_RECOVERY_MONTHS)
 
 
 def salary_recorded_from(entries, employee_key, name, first_month):

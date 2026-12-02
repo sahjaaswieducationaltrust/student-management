@@ -96,6 +96,7 @@ export const PAYMENT_SCHEDULES = [
   { value: 'installments_4', label: '4 instalments' },
   { value: 'monthly', label: 'Monthly' },
   { value: 'full', label: 'Full payment (one time)' },
+  { value: 'month_to_month', label: 'Month by month (daycare — only months attended)' },
 ]
 
 export function feeCategoryLabel(value) {

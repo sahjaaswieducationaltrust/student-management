@@ -13,7 +13,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 from ..config import settings
 from ..utils import money, now_utc, person_name, serialize, to_object_id
 from .counters import next_receipt_no
-from .fees import auto_allocate_items
+from .fees import auto_allocate_items, effective_plan
 
 
 def day_start(value: date) -> datetime:
@@ -78,7 +78,8 @@ async def create_payment(
     if amount <= 0:
         raise HTTPException(status_code=400, detail="Payment amount must be greater than zero")
 
-    plan = student.get("fee_plan") or {}
+    # Month-by-month plans are charged as months start, so use the plan as of today.
+    plan = effective_plan(student.get("fee_plan"))
     installments = plan.get("installments", [])
     student_id = str(student["_id"])
     already_paid = await paid_total(db, student_id)

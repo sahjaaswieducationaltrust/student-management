@@ -27,7 +27,7 @@ To use different artwork, drop your file into `backend/app/assets/` and
 | **Teachers** | Staff records with auto employee number, qualification, subjects, joining date, salary, payroll total, class assignment |
 | **Non-teaching staff** | Front office, ayahs & helpers, kitchen, housekeeping, drivers and security — department, designation, duties, emergency contact, joining date, salary and payroll total, with department and status filters |
 | **Classes** | Hello Kids programmes (Pre-Nursery/Play Group, Nursery/Montessori-1, LKG/Montessori-2, UKG/Montessori-3, Daycare, Activity Club) with room, capacity, class teacher and their **own fee structure** |
-| **Fees** | Per-class fee components (one-time / monthly / quarterly / per-term / annual), **admin-negotiated agreed fee per child**, automatic instalment schedule with due dates, concessions spread proportionally over the year, **payment type per child** (full / 2 / 3 / 4 instalments / monthly) spread from the admission date to March, so mid-term joiners are never billed for months before they joined |
+| **Fees** | Per-class fee components (one-time / monthly / quarterly / per-term / annual), **admin-negotiated agreed fee per child**, automatic instalment schedule with due dates, concessions spread proportionally over the year, **payment type per child** (full / 2 / 3 / 4 instalments / monthly) spread from the admission date to March, so mid-term joiners are never billed for months before they joined; **month by month** for daycare — only months that have started and the child attends are charged (mark a month *Not attending*, or stop billing), with no yearly total |
 | **Dues tracking** | Total fee / paid / balance / next due on every row of the children list, a totals bar across the whole filter, and filters for *pending*, *overdue* and *fully paid*; *Admission* (start of year / mid-term) and *Payment type* columns |
 | **Payments** | Collect cash / UPI / card / cheque / bank transfer, auto-allocated to the earliest unpaid instalment, running balance, receipt cancellation with reason (admin only) |
 | **Receipts** | Sequential receipt numbers (`RCP/2026-27/00001`), amount in words (Indian numbering), print view and PDF download |
@@ -246,11 +246,14 @@ October, November, December, January and February. The final installment
 absorbs any rounding difference. Schedules continue across academic-year
 boundaries.
 
-**Top up** on an open advance records more money given to the same employee
-and/or a new number of recovery months. Installments already due are kept as
-they were; the rest of the new total is spread equally from the month after the
-top-up date. Recoveries already taken are never changed. A top-up of 0 only
-changes the months.
+**Edit / Top up** on an open advance changes how it is recovered and can add
+more money given to the same employee. Recover either a **fixed amount per
+month** (the last month takes what is left) or in a number of equal months,
+from a **start month** that defaults to after the employee's other open advance
+finishes — so a second advance queues behind the first instead of stacking
+deductions. What was already recovered stays in the history; everything still
+owed (including any missed month) is spread from the start month. A top-up of 0
+only changes the recovery.
 
 ### Salaries are recorded as paid on the 1st
 

@@ -62,6 +62,8 @@ class PaymentSchedule(str, Enum):
     installments_3 = "installments_3"
     installments_4 = "installments_4"
     monthly = "monthly"
+    # Charged one month at a time while attending (daycare); no yearly total.
+    month_to_month = "month_to_month"
 
 
 FREE_FEE_CATEGORIES: frozenset[FeeCategory] = frozenset(
@@ -260,6 +262,8 @@ class StudentCreate(StudentBase):
     fee_note: str | None = Field(default=None, max_length=200)
     # How the agreed total is split; omitted follows the class fee structure.
     payment_schedule: PaymentSchedule | None = None
+    # Required for month_to_month: the amount charged each month.
+    monthly_amount: float | None = Field(default=None, gt=0)
     initial_payment: InitialPayment | None = None
 
 
@@ -285,6 +289,11 @@ class FeePlanOut(BaseModel):
     academic_year: str
     items: list[FeeComponent] = []
     payment_schedule: PaymentSchedule | None = None
+    # Month-by-month plans only.
+    monthly_amount: float | None = None
+    billing_start: date | None = None
+    skipped_months: list[str] = []
+    billing_end: str | None = None
     installments: list[Installment] = []
     gross: float = 0  # standard total from the class fee structure
     agreed_total: float = 0  # what was actually agreed with the parents
@@ -469,6 +478,21 @@ class FeePlanAssign(BaseModel):
     fee_category: FeeCategory | None = None
     # Omitted keeps the child's current payment type.
     payment_schedule: PaymentSchedule | None = None
+    # Required for month_to_month: the amount charged each month.
+    monthly_amount: float | None = Field(default=None, gt=0)
+
+
+class BillingMonthUpdate(BaseModel):
+    """Mark a month of a month-by-month plan as attending or not."""
+
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    attending: bool
+
+
+class BillingEndUpdate(BaseModel):
+    """Stop month-by-month billing after a month (or resume with null)."""
+
+    end_month: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
 class PaymentItem(BaseModel):
