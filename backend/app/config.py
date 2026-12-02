@@ -101,6 +101,13 @@ class Settings(BaseSettings):
     academic_year: str = "2026-27"
     session_start_month: int = 4  # April
 
+    # --- payroll ---
+    # Salaries are paid on the 1st of each month. From this salary month on,
+    # every active employee's salary is recorded as paid automatically once the
+    # 1st has passed (advance recoveries included). Months that already have any
+    # salary entry for the employee are left alone. Empty switches it off.
+    salary_autopay_from: str = "2026-09"
+
     # --- registers ---
     # Prefix for generated admission numbers, e.g. HKB20260002 for Hello Kids
     # Bells. Change this and only *new* admissions are affected — numbers

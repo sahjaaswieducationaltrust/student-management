@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bson import ObjectId
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from app.config import settings
 from app.db import get_db
 from app.deps import get_current_user
 from app.routers.expenses import router
@@ -18,6 +19,10 @@ from app.routers.income import router as income_router
 from app.services.payments import day_start
 from app.services.salary_history import salary_history_plan, apply_salary_history, describe_plan
 import asyncio
+
+# These tests cover manual salary entry; automatic posting has its own tests
+# (test_salary_autopay.py) and would otherwise add entries behind their backs.
+settings.salary_autopay_from = ''
 
 
 def matches(doc, query):
@@ -98,6 +103,8 @@ class Collection:
                 row.update(deepcopy(update.get('$set', {})))
                 for key, value in update.get('$inc', {}).items():
                     row[key] = row.get(key, 0) + value
+                for key, value in update.get('$push', {}).items():
+                    row.setdefault(key, []).append(deepcopy(value))
                 return deepcopy(row)
 
     async def aggregate(self, pipeline):

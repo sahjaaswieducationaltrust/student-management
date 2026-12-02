@@ -7,6 +7,7 @@ from ..deps import DbDep, get_current_user
 from ..schemas import DashboardStats
 from ..utils import encode_dates, money, person_name, serialize
 from ..services.finance import academic_period, income_query, active_fee_students, agreed_fee_total
+from ..services.salary_autopay import ensure_salaries_posted
 
 router = APIRouter(prefix="/api", tags=["dashboard"], dependencies=[Depends(get_current_user)])
 
@@ -41,6 +42,7 @@ async def school_settings():
 
 @router.get("/dashboard", response_model=DashboardStats)
 async def dashboard(db: DbDep):
+    await ensure_salaries_posted(db)
     today = date.today()
     month_start = datetime(today.year, today.month, 1, tzinfo=timezone.utc)
     day_start = datetime.combine(today, time.min, tzinfo=timezone.utc)

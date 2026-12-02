@@ -49,6 +49,11 @@ async def _ensure_indexes(db: AsyncDatabase) -> None:
     await db.payments.create_index([("student_id", 1), ("paid_on", -1)])
     await db.payments.create_index("paid_on")
     await db.expenses.create_index([("paid_on", -1), ("category", 1)])
+    # One automatic salary per employee per month, even if two requests race.
+    await db.expenses.create_index(
+        "auto_salary_key", unique=True,
+        partialFilterExpression={"auto_salary_key": {"$exists": True}},
+    )
     await db.additional_income.create_index([("academic_year", 1), ("paid_on", -1)])
     await db.salary_advances.create_index("request_id", unique=True)
     await db.salary_advances.create_index([("employee_key", 1), ("issued_on", -1)])

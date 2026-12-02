@@ -10,14 +10,37 @@ import { academicPeriod } from '../lib/finance'
 import { Link } from 'react-router-dom'
 
 const today = () => toInputDate(new Date())
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+// 'YYYY-MM' -> first and last day as input dates
+function monthRange(month) {
+  const [y, m] = month.split('-').map(Number)
+  return { from: `${month}-01`, to: toInputDate(new Date(y, m, 0)) }
+}
+function monthsBetween(from, to) {
+  const out = []
+  let [y, m] = from.slice(0, 7).split('-').map(Number)
+  while (`${y}-${String(m).padStart(2, '0')}` <= to.slice(0, 7)) {
+    out.push(`${y}-${String(m).padStart(2, '0')}`)
+    m += 1; if (m > 12) { m = 1; y += 1 }
+  }
+  return out
+}
+const monthLabel = month => `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`
 const blank = () => ({ description: '', category: 'salary', amount: '', paid_on: today(), payee: '', salary_month: today().slice(0, 7), mode: 'bank_transfer', reference: '', notes: '', status: 'paid', employee_key: null })
 
 export default function Expenses() {
   const { canManage, isAdmin, school } = useAuth()
   const year = academicPeriod(school)
   const toast = useToast()
-  const [from, setFrom] = useState(year.from)
-  const [to, setTo] = useState(year.to)
+  const months = monthsBetween(year.from, year.to)
+  // Open on the current month: the year view lists every future salary allowance first.
+  const startMonth = months.includes(today().slice(0, 7)) ? today().slice(0, 7) : ''
+  const [month, setMonth] = useState(startMonth)
+  const [from, setFrom] = useState(startMonth ? monthRange(startMonth).from : year.from)
+  const [to, setTo] = useState(startMonth ? monthRange(startMonth).to : year.to)
+  const showMonth = m => { setMonth(m); if (m) { const r = monthRange(m); setFrom(r.from); setTo(r.to) } setPage(1) }
+  const showRange = (f, t) => { setMonth(''); setFrom(f); setTo(t); setPage(1) }
+  const monthIndex = months.indexOf(month)
   const [people, setPeople] = useState([])
   const [category, setCategory] = useState('')
   const [includeCancelled, setIncludeCancelled] = useState(false)
@@ -74,8 +97,8 @@ export default function Expenses() {
       toast.success('Expense saved. Totals updated.')
       // Show the saved payment even when it falls outside the previous filter.
       const ledgerDate = form.category === 'rent' && form.rent_month ? `${form.rent_month}-01` : form.paid_on
-      setFrom(!from || ledgerDate < from ? `${ledgerDate.slice(0, 7)}-01` : from)
-      setTo(!to || ledgerDate > to ? ledgerDate : to)
+      if (month && months.includes(ledgerDate.slice(0, 7))) showMonth(ledgerDate.slice(0, 7))
+      else if (!from || !to || ledgerDate < from || ledgerDate > to) showRange(!from || ledgerDate < from ? `${ledgerDate.slice(0, 7)}-01` : from, !to || ledgerDate > to ? ledgerDate : to)
       setCategory(''); setPage(1); setForm(null)
       setRevision(v => v + 1)
     } catch (err) {
@@ -94,19 +117,29 @@ export default function Expenses() {
   }
   return <div className="stack">
     <Card title="Expense ledger dates" subtitle={`Academic year: ${formatDate(year.from)} – ${formatDate(year.to)}. Rent with a rent month is filtered by the first day of that month; other expenses use their payment date. Filter dates below; the annual forecast is shown separately.`} actions={canManage && <button className="btn primary" onClick={() => setForm(blank())}>+ Add expense</button>}>
-      <div className="row">
-        <Field label="From"><DateInput aria-label="From"  value={from} onChange={e => { setFrom(e.target.value); setPage(1) }} /></Field>
-        <Field label="To"><DateInput aria-label="To"  value={to} onChange={e => { setTo(e.target.value); setPage(1) }} /></Field>
-        <button className="btn" onClick={() => { setFrom(`${today().slice(0, 7)}-01`); setTo(today()); setPage(1) }}>This month</button>
-        <button className="btn" onClick={() => { setFrom(today()); setTo(today()); setPage(1) }}>Today</button>
-        <button className="btn" onClick={() => { setFrom(year.from); setTo(year.to); setPage(1) }}>Academic year</button>
+      <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <Field label="Month">
+          <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+            <button type="button" className="btn" aria-label="Previous month" disabled={monthIndex <= 0} onClick={() => showMonth(months[monthIndex - 1])}>‹</button>
+            <select aria-label="Month" value={month} onChange={e => e.target.value ? showMonth(e.target.value) : showRange(year.from, year.to)}>
+              <option value="">Whole year / custom dates</option>
+              {months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}
+            </select>
+            <button type="button" className="btn" aria-label="Next month" disabled={monthIndex < 0 || monthIndex >= months.length - 1} onClick={() => showMonth(months[monthIndex + 1])}>›</button>
+          </div>
+        </Field>
+        <Field label="From"><DateInput aria-label="From"  value={from} onChange={e => showRange(e.target.value, to)} /></Field>
+        <Field label="To"><DateInput aria-label="To"  value={to} onChange={e => showRange(from, e.target.value)} /></Field>
+        <button className="btn" onClick={() => showMonth(today().slice(0, 7))} disabled={!months.includes(today().slice(0, 7))}>This month</button>
+        <button className="btn" onClick={() => showRange(today(), today())}>Today</button>
+        <button className="btn" onClick={() => showRange(year.from, year.to)}>Academic year</button>
         <Link className="btn" to="/salary-advances">Salary advances</Link>
       </div>
       {!validPeriod && <p className="text-red">Choose a valid date range with From on or before To.</p>}
     </Card>
     {validPeriod && (loading ? <Loading /> : !data ? <Empty title="Could not load expenses" action={<button className="btn" onClick={load}>Retry</button>} /> : <>
       <FinancialSummary summary={summary} />
-      <Card title="Expense ledger" subtitle="Includes June–May salary allowances from active teaching and non-teaching staff, starting in their joining month. Allowances use current salaries for a full month; paid entries replace the matching allowance. Future costs are planned, not paid.">
+      <Card title="Expense ledger" subtitle="Salaries are paid on the 1st: once a month has started, each active employee's salary is recorded as paid automatically (advance recoveries included). Later months show as salary allowances until then. Months with a salary already entered by hand are left as they are.">
         <div className="row" style={{ marginBottom: 16, flexWrap: 'wrap' }}>
           <Field label="Category"><select aria-label="Category filter" value={category} onChange={e => { setCategory(e.target.value); setPage(1) }}><option value="">All categories</option>{Object.entries(expenseCategories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
           <label><input type="checkbox" checked={includeCancelled} onChange={e => { setIncludeCancelled(e.target.checked); setPage(1) }} /> Show cancelled</label>
@@ -119,7 +152,7 @@ export default function Expenses() {
           <thead><tr><th>Expense date</th><th>Expense</th><th>Category</th><th>Recipient</th><th>Mode / reference</th><th className="num">Amount</th><th>Actions</th></tr></thead>
           <tbody>{data.items.map(item => <tr key={item.id}>
             <td className="nowrap">{formatDate(item.paid_on)}</td>
-            <td><div className="strong">{item.description}</div><span className="badge">{item.status === 'planned' ? (item.automatic ? 'Salary allowance' : 'Planned') : 'Paid'}</span>{item.notes && <div className="cell-sub">{item.notes}</div>}{item.cancelled && <div className="text-red">Cancelled: {item.cancel_reason}</div>}</td>
+            <td><div className="strong">{item.description}</div><span className={`badge${item.status === 'planned' ? '' : ' green'}`}>{item.status === 'planned' ? (item.automatic ? 'Salary allowance' : 'Planned') : item.automatic_payment ? 'Paid · auto' : 'Paid'}</span>{item.notes && <div className="cell-sub">{item.notes}</div>}{item.cancelled && <div className="text-red">Cancelled: {item.cancel_reason}</div>}</td>
             <td>{expenseCategories[item.category]}{item.salary_month && <div className="cell-sub">Salary: {item.salary_month}</div>}{item.rent_month && <div className="cell-sub">Rent: {item.rent_month}</div>}</td><td>{item.payee}</td>
             <td>{modeLabel(item.mode)}<div className="cell-sub">{item.reference}</div></td><td className="num strong">{money(item.amount)}{item.advance_deduction > 0 && <div className="cell-sub">Advance recovery: {money(item.advance_deduction)}<br />Net {item.status === 'planned' ? 'to pay' : 'paid'}: {money(item.net_paid)}</div>}</td>
             <td>{!item.cancelled && <div className="row">{canManage && (item.automatic ? <button className="btn sm" onClick={() => setForm({ ...item, id: undefined, status: 'paid', paid_on: today(), notes: '' })}>Record payment</button> : !item.advance_recoveries?.length && <button className="btn sm" onClick={() => setForm({ ...item, paid_on: item.paid_on.slice(0, 10) })}>Edit</button>)}{isAdmin && !item.automatic && <button className="btn sm danger" onClick={() => { setCancel(item); setReason('') }}>Cancel</button>}</div>}</td>

@@ -16,18 +16,49 @@ def next_month(month):
     return f'{year + (number == 12):04d}-{number % 12 + 1:02d}'
 
 
-def recovery_schedule(amount, issued_on):
-    """20% of original advance per month, with any rounding remainder in month five."""
-    remaining = cents(amount)
-    installment = int((Decimal(remaining) / 5).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
-    month = next_month(str(issued_on)[:7])
-    rows = []
-    for index in range(5):
-        part = remaining if index == 4 else min(installment, remaining)
+DEFAULT_RECOVERY_MONTHS = 5
+
+
+def spread(total_cents, first_month, months=DEFAULT_RECOVERY_MONTHS):
+    """Equal monthly parts from ``first_month``; the last absorbs rounding."""
+    months = max(1, int(months))
+    remaining = int(total_cents)
+    installment = int((Decimal(remaining) / months).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    month, rows = first_month, []
+    for index in range(months):
+        part = remaining if index == months - 1 else min(installment, remaining)
         rows.append({'month': month, 'amount': part / 100})
         remaining -= part
         month = next_month(month)
     return rows
+
+
+def recovery_schedule(amount, issued_on, months=DEFAULT_RECOVERY_MONTHS):
+    """Equal share of the advance each month (20% over the default five), from next month."""
+    return spread(cents(amount), next_month(str(issued_on)[:7]), months)
+
+
+def respread_schedule(schedule, new_total, first_month, months):
+    """Keep instalments before ``first_month``; spread the rest of ``new_total`` from it.
+
+    Instalments already due stay as they were (unrecovered ones carry forward as
+    before), so a top-up or a change of months never rewrites recovery history.
+    """
+    kept = [r for r in schedule if r['month'] < first_month]
+    rest = cents(new_total) - sum(cents(r['amount']) for r in kept)
+    if rest <= 0:
+        return kept
+    return kept + spread(rest, first_month, months)
+
+
+def salary_recorded_from(entries, employee_key, name, first_month):
+    """True when a paid salary for this employee already exists from ``first_month`` on."""
+    return any(
+        e.get('status', 'paid') == 'paid' and not e.get('cancelled')
+        and (e.get('employee_key') == employee_key
+             or (not e.get('employee_key') and e.get('payee', '').casefold() == name.casefold()))
+        and e.get('salary_month', '') >= first_month
+        for e in entries)
 
 
 def recovery_totals(expenses):

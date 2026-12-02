@@ -79,8 +79,18 @@ try {
     return route.fulfill({ body: await readFile(resolve('dist', file)), contentType })
   })
   await page.goto('http://expense.test/expenses')
-  assert.equal(await page.getByLabel('From', { exact: true }).inputValue(), '01/06/2026')
-  assert.equal(await page.getByLabel('To', { exact: true }).inputValue(), '30/04/2027')
+  // The ledger opens on the current month rather than the whole year.
+  const thisMonth = new Date().toISOString().slice(0, 7)
+  assert.equal(await page.getByLabel('Month', { exact: true }).inputValue(), thisMonth)
+  assert.equal(await page.getByLabel('From', { exact: true }).inputValue(), `01/${thisMonth.slice(5, 7)}/${thisMonth.slice(0, 4)}`)
+  await page.getByRole('button', { name: 'Next month' }).click()
+  const next = new Date(Number(thisMonth.slice(0, 4)), Number(thisMonth.slice(5, 7)), 1)
+  assert.equal(await page.getByLabel('Month', { exact: true }).inputValue(),
+    `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`)
+  await page.getByRole('button', { name: 'Academic year', exact: true }).click()
+  await page.waitForFunction(() => document.querySelector('input[aria-label="From"]').value === '01/06/2026')
+  assert.equal(await page.getByLabel('To', { exact: true }).inputValue(), '31/05/2027')
+  assert.equal(await page.getByLabel('Month', { exact: true }).inputValue(), '')
   await page.getByLabel('From', { exact: true }).locator('..').locator('input[type="date"]').evaluate(element => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(element, '2026-08-14')
     element.dispatchEvent(new Event('input', { bubbles: true }))

@@ -16,18 +16,35 @@ function requestId() {
   const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
-function schedule(amount, issued) {
-  if (!issued || !Number(amount)) return []
-  const [year, month] = issued.split('-').map(Number)
-  const installment = Math.round(Number(amount) * 100 / 5)
-  let remaining = Math.round(Number(amount) * 100)
-  return Array.from({ length: 5 }, (_, index) => {
-    const d = new Date(year, month + index, 1)
-    const value = index === 4 ? remaining : Math.min(installment, remaining)
+const MONTH_CHOICES = Array.from({ length: 12 }, (_, i) => i + 1)
+const nextMonth = issued => { const [y, m] = issued.split('-').map(Number); return toInputDate(new Date(y, m, 1)).slice(0, 7) }
+// Mirrors services/advances.spread: equal parts, the last absorbs rounding.
+function spread(totalCents, firstMonth, months) {
+  if (!firstMonth || totalCents <= 0) return []
+  const [year, month] = firstMonth.split('-').map(Number)
+  const installment = Math.round(totalCents / months)
+  let remaining = totalCents
+  return Array.from({ length: months }, (_, index) => {
+    const value = index === months - 1 ? remaining : Math.min(installment, remaining)
     remaining -= value
-    return { month: toInputDate(d).slice(0, 7), amount: value / 100 }
+    return { month: toInputDate(new Date(year, month - 1 + index, 1)).slice(0, 7), amount: value / 100 }
   })
 }
+function schedule(amount, issued, months = 5) {
+  if (!issued || !Number(amount)) return []
+  return spread(Math.round(Number(amount) * 100), nextMonth(issued), Number(months) || 5)
+}
+// What a top-up leaves: instalments before the new start stay, the rest is re-spread.
+function toppedUp(advance, extra, issued, months) {
+  if (!issued) return []
+  const first = nextMonth(issued)
+  const kept = advance.schedule.filter(r => r.month < first).map(r => ({ month: r.month, amount: r.amount }))
+  const keptCents = kept.reduce((t, r) => t + Math.round(r.amount * 100), 0)
+  const rest = Math.round((advance.amount + Number(extra || 0)) * 100) - keptCents
+  return [...kept, ...spread(rest, first, Number(months) || 5)]
+}
+const nextOpen = r => r.schedule.find(s => s.remaining > 0) || r.schedule[r.schedule.length - 1]
+const plural = n => `${n} month${n > 1 ? 's' : ''}`
 
 export default function SalaryAdvances() {
   const { canManage, isAdmin } = useAuth()
@@ -38,6 +55,7 @@ export default function SalaryAdvances() {
   const [form, setForm] = useState(null)
   const [detail, setDetail] = useState(null)
   const [cancel, setCancel] = useState(null)
+  const [topUp, setTopUp] = useState(null)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [employee, setEmployee] = useState('')
@@ -51,14 +69,29 @@ export default function SalaryAdvances() {
     finally { setLoading(false) }
   }, [toast])
   useEffect(() => { load() }, [load])
-  const add = () => setForm({ employee_key: '', amount: '', issued_on: today(), mode: 'cash', reference: '', notes: '', request_id: requestId() })
+  const add = () => setForm({ employee_key: '', amount: '', issued_on: today(), months: 5, mode: 'cash', reference: '', notes: '', request_id: requestId() })
+  const openTopUp = advance => setTopUp({ advance, amount: '', issued_on: today(), months: 5, mode: 'cash', reference: '', notes: '', request_id: requestId() })
+  const changeTopUp = (key, value) => setTopUp(t => ({ ...t, [key]: value, request_id: requestId() }))
+  const saveTopUp = async e => {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true)
+    try {
+      const { advance, ...body } = topUp
+      await api.post(`/api/salary-advances/${advance.id}/top-up`, { ...body, amount: body.amount || 0, months: Number(body.months) })
+      setTopUp(null)
+      toast.success(Number(body.amount) > 0 ? 'Top-up recorded. Recovery re-spread from next month.' : 'Recovery months updated.')
+      await load()
+    } catch (err) { toast.error(errorMessage(err)) }
+    finally { setBusy(false) }
+  }
   const change = (key, value) => setForm(f => ({ ...f, [key]: value, request_id: requestId() }))
   const save = async e => {
     e.preventDefault()
     if (busy) return
     setBusy(true)
     try {
-      await api.post('/api/salary-advances', form)
+      await api.post('/api/salary-advances', { ...form, months: Number(form.months) })
       setForm(null); toast.success('Advance recorded. Recovery starts next month.'); await load()
     } catch (err) { toast.error(errorMessage(err)) }
     finally { setBusy(false) }
@@ -75,7 +108,7 @@ export default function SalaryAdvances() {
   }
   const rows = (data?.items || []).filter(r => (!employee || r.employee_key === employee) && (showClosed || r.status === 'recovering'))
   return <div className="stack">
-    <Card title="Salary advances" subtitle="Recover 20% of the original advance each month, starting the following month. A ₹5,000 advance is five ₹1,000 deductions." actions={canManage && <button className="btn primary" onClick={add}>+ Record advance</button>}>
+    <Card title="Salary advances" subtitle="Recovered in equal monthly parts from next month's salary — 5 months unless you choose otherwise. Salaries are recorded as paid automatically on the 1st, so recoveries happen without manual entry." actions={canManage && <button className="btn primary" onClick={add}>+ Record advance</button>}>
       <p className="muted">Record money already given to a teaching or non-teaching employee. The advance is tracked separately from salary expenses. Each salary payment shows the gross salary, recovery and net amount to pay.</p>
       <Link className="btn" to="/expenses">Record salary payments</Link>
     </Card>
@@ -85,13 +118,13 @@ export default function SalaryAdvances() {
         <StatCard icon="₹" label="Recovered from salary" value={<span className="text-green">{money(data.total_recovered)}</span>} />
         <StatCard icon="₹" label="Outstanding advances" value={<span className="text-red">{money(data.total_outstanding)}</span>} />
       </div>
-      <Card title="Advance register" subtitle="Recovery is confirmed only when a salary payment is saved. Unpaid installments carry forward; deductions never exceed the salary being recorded.">
+      <Card title="Advance register" subtitle="Recovery is taken when each month's salary is recorded as paid (automatically on the 1st). Unpaid installments carry forward; deductions never exceed the salary. Use Top up to give more money or change the recovery months.">
         <div className="row" style={{ marginBottom: 16 }}>
           <Field label="Employee"><select aria-label="Advance employee filter" value={employee} onChange={e => setEmployee(e.target.value)}><option value="">All employees</option>{[...new Map(data.items.map(r => [r.employee_key, r.payee])).entries()].map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></Field>
           <label><input type="checkbox" checked={showClosed} onChange={e => setShowClosed(e.target.checked)} /> Include repaid / cancelled</label>
         </div>
         {!rows.length ? <Empty title="No outstanding advances" /> : <div className="table-wrap"><table className="data"><thead><tr><th>Employee</th><th>Issued</th><th className="num">Advance</th><th>Recovery</th><th className="num">Recovered</th><th className="num">Outstanding</th><th>Actions</th></tr></thead>
-          <tbody>{rows.map(r => <tr key={r.id}><td><div className="strong">{r.payee}</div><span className="badge">{r.status}</span></td><td>{formatDate(r.issued_on)}<div className="cell-sub">{modeLabel(r.mode)} {r.reference}</div></td><td className="num">{money(r.amount)}</td><td>{money(r.schedule[0].amount)}/month<div className="cell-sub">From {r.schedule[0].month}</div></td><td className="num text-green">{money(r.recovered)}</td><td className="num text-red">{money(r.outstanding)}</td><td><div className="row"><button className="btn sm" onClick={() => setDetail(r)}>Schedule</button>{isAdmin && !r.cancelled && r.recovered === 0 && <button className="btn danger sm" onClick={() => { setCancel(r); setReason('') }}>Cancel</button>}</div></td></tr>)}</tbody>
+          <tbody>{rows.map(r => <tr key={r.id}><td><div className="strong">{r.payee}</div><span className="badge">{r.status}</span></td><td>{formatDate(r.issued_on)}<div className="cell-sub">{modeLabel(r.mode)} {r.reference}</div></td><td className="num">{money(r.amount)}{r.top_ups?.some(t => t.amount > 0) && <div className="cell-sub">incl. top-up {money(r.top_ups.reduce((t, x) => t + x.amount, 0))}</div>}</td><td>{money(nextOpen(r).amount)}/month<div className="cell-sub">{r.status === 'recovering' ? `Next ${nextOpen(r).month} · ends ${r.schedule[r.schedule.length - 1].month}` : `From ${r.schedule[0].month}`}</div></td><td className="num text-green">{money(r.recovered)}</td><td className="num text-red">{money(r.outstanding)}</td><td><div className="row"><button className="btn sm" onClick={() => setDetail(r)}>Schedule</button>{canManage && r.status === 'recovering' && <button className="btn sm" onClick={() => openTopUp(r)}>Top up</button>}{isAdmin && !r.cancelled && r.recovered === 0 && <button className="btn danger sm" onClick={() => { setCancel(r); setReason('') }}>Cancel</button>}</div></td></tr>)}</tbody>
         </table></div>}
       </Card>
     </>}
@@ -103,14 +136,28 @@ export default function SalaryAdvances() {
         <Field label="Payment mode"><select aria-label="Advance payment mode" value={form.mode} onChange={e => change('mode', e.target.value)}>{['cash', 'upi', 'card', 'cheque', 'bank_transfer'].map(mode => <option key={mode} value={mode}>{modeLabel(mode)}</option>)}</select></Field>
         <Field label="Reference"><input aria-label="Advance reference" maxLength={150} value={form.reference} onChange={e => change('reference', e.target.value)} /></Field>
         <Field label="Reason / notes"><input aria-label="Advance notes" maxLength={2000} value={form.notes} onChange={e => change('notes', e.target.value)} /></Field>
+        <Field label="Recover over" hint="Number of monthly salaries, starting next month"><select aria-label="Recovery months" value={form.months} onChange={e => change('months', e.target.value)}>{MONTH_CHOICES.map(n => <option key={n} value={n}>{plural(n)}{n === 5 ? ' (standard)' : ''}</option>)}</select></Field>
       </div>
-      {Number(form.amount) > 0 && <Card title="Recovery preview"><div className="row" style={{ flexWrap: 'wrap' }}>{schedule(form.amount, form.issued_on).map(r => <span className="badge" key={r.month}>{r.month}: {money(r.amount)}</span>)}</div><p className="small muted">20% of the original advance, not 20% of salary. No interest. Recovery may extend if a salary payment is too small or skipped.</p></Card>}
+      {Number(form.amount) > 0 && <Card title="Recovery preview"><div className="row" style={{ flexWrap: 'wrap' }}>{schedule(form.amount, form.issued_on, form.months).map(r => <span className="badge" key={r.month}>{r.month}: {money(r.amount)}</span>)}</div><p className="small muted">Equal parts of the advance, not a share of salary. No interest. Recovery may extend if a salary payment is too small or skipped.</p></Card>}
       <button className="btn primary" disabled={busy}>{busy ? 'Saving...' : 'Save advance'}</button>
     </form></Modal>}
     {detail && <Modal title={`${detail.payee} · ${money(detail.amount)} advance`} onClose={() => setDetail(null)}>
-      <p className="muted">{detail.notes || 'Recovery schedule'}</p>{detail.cancelled && <p className="text-red">Cancelled: {detail.cancel_reason}</p>}
+      <p className="muted">{detail.notes || 'Recovery schedule'}</p>{detail.top_ups?.length > 0 && <ul className="small">{detail.top_ups.map(t => <li key={t.request_id}>{formatDate(t.issued_on)}: {t.amount > 0 ? `top-up ${money(t.amount)}` : 'recovery months changed'} · over {plural(t.months)}{t.notes ? ` · ${t.notes}` : ''}</li>)}</ul>}{detail.cancelled && <p className="text-red">Cancelled: {detail.cancel_reason}</p>}
       <div className="table-wrap"><table className="data"><thead><tr><th>Month</th><th className="num">Scheduled</th><th className="num">Recovered</th><th className="num">Remaining</th></tr></thead><tbody>{detail.schedule.map(r => <tr key={r.month}><td>{r.month}</td><td className="num">{money(r.amount)}</td><td className="num text-green">{money(r.recovered)}</td><td className="num">{money(r.remaining)}</td></tr>)}</tbody></table></div>
     </Modal>}
+    {topUp && <Modal title={`Top up · ${topUp.advance.payee}`} onClose={() => !busy && setTopUp(null)}><form className="stack" onSubmit={saveTopUp}>
+      <p className="muted">Outstanding now: <b>{money(topUp.advance.outstanding)}</b> of {money(topUp.advance.amount)}. Instalments already due stay as they are; the rest of the new total is spread equally from the month after the top-up date. Recoveries already taken are not changed.</p>
+      <div className="grid cols-2">
+        <Field label="Additional amount" hint="Leave empty to only change the recovery months"><input aria-label="Top-up amount" type="number" min="0" max="9999999999.99" step="0.01" placeholder="0" value={topUp.amount} onChange={e => changeTopUp('amount', e.target.value)} /></Field>
+        <Field label="Date" required><DateInput aria-label="Top-up date" required min={toInputDate(topUp.advance.issued_on)} max={today()} value={topUp.issued_on} onChange={e => changeTopUp('issued_on', e.target.value)} /></Field>
+        <Field label="Recover over" hint="Monthly salaries, starting next month"><select aria-label="Top-up recovery months" value={topUp.months} onChange={e => changeTopUp('months', e.target.value)}>{MONTH_CHOICES.map(n => <option key={n} value={n}>{plural(n)}</option>)}</select></Field>
+        {Number(topUp.amount) > 0 && <Field label="Payment mode"><select aria-label="Top-up payment mode" value={topUp.mode} onChange={e => changeTopUp('mode', e.target.value)}>{['cash', 'upi', 'card', 'cheque', 'bank_transfer'].map(mode => <option key={mode} value={mode}>{modeLabel(mode)}</option>)}</select></Field>}
+        {Number(topUp.amount) > 0 && <Field label="Reference"><input aria-label="Top-up reference" maxLength={150} value={topUp.reference} onChange={e => changeTopUp('reference', e.target.value)} /></Field>}
+        <Field label="Reason / notes"><input aria-label="Top-up notes" maxLength={2000} value={topUp.notes} onChange={e => changeTopUp('notes', e.target.value)} /></Field>
+      </div>
+      <Card title={`New total ${money(topUp.advance.amount + Number(topUp.amount || 0))} · outstanding ${money(topUp.advance.outstanding + Number(topUp.amount || 0))}`}><div className="row" style={{ flexWrap: 'wrap' }}>{toppedUp(topUp.advance, topUp.amount, topUp.issued_on, topUp.months).map(r => <span className="badge" key={r.month}>{r.month}: {money(r.amount)}</span>)}</div></Card>
+      <button className="btn primary" disabled={busy}>{busy ? 'Saving...' : Number(topUp.amount) > 0 ? 'Save top-up' : 'Update recovery months'}</button>
+    </form></Modal>}
     {cancel && <Modal title="Cancel incorrect advance" onClose={() => !busy && setCancel(null)}><form className="stack" onSubmit={cancelAdvance}><p>Cancel {money(cancel.amount)} for {cancel.payee}. This corrects the register only; it does not return money from the employee.</p><Field label="Reason" required><input aria-label="Advance cancellation reason" required minLength={3} maxLength={500} value={reason} onChange={e => setReason(e.target.value)} /></Field><button className="btn danger" disabled={busy}>{busy ? 'Cancelling...' : 'Cancel advance'}</button></form></Modal>}
   </div>
 }

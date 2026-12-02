@@ -14,6 +14,7 @@ from ..services.finance import academic_period, income_query, expense_rows, payr
 from ..utils import encode_dates, money, now_utc, serialize, to_object_id
 from ..services.advances import lock_employee, payroll_transaction, prepare_salary
 from ..services.finance import expense_date
+from ..services.salary_autopay import ensure_salaries_posted
 
 Category = Literal['salary', 'activity', 'function', 'purchase', 'student_kit', 'franchise_marketing', 'rent', 'utilities', 'other']
 
@@ -72,6 +73,7 @@ def period_query(start: date | None, end: date | None) -> dict:
 async def list_expenses(db: DbDep, date_from: date | None = None, date_to: date | None = None,
                         category: Category | None = None, include_cancelled: bool = False,
                         page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=200)):
+    await ensure_salaries_posted(db)
     start, end = date_from or academic_period()[0], date_to or academic_period()[1]
     period_query(start, end)
     rows = [r for r in await expense_rows(db, start, end)
@@ -96,6 +98,7 @@ async def grouped(collection, query, key):
 
 @router.get('/summary')
 async def financial_summary(db: DbDep, date_from: date | None = None, date_to: date | None = None):
+    await ensure_salaries_posted(db)
     start, end = date_from or academic_period()[0], date_to or academic_period()[1]
     period_query(start, end)
     year_start, year_end = academic_period()
