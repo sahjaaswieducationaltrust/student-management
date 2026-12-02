@@ -36,6 +36,15 @@ OFFSETS: dict[str, list[int]] = {
     "monthly": list(range(12)),
 }
 
+# how many months one charge of a component pays for
+PERIOD_MONTHS: dict[str, int] = {
+    "one_time": 12,
+    "annual": 12,
+    "term": 4,
+    "quarterly": 3,
+    "monthly": 1,
+}
+
 _MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
@@ -54,11 +63,37 @@ def _shift_month(anchor: date, months: int) -> date:
     return date(anchor.year + total // 12, total % 12 + 1, 1)
 
 
-def build_installments(
-    components: list[dict[str, Any]], academic_year: str | None = None
-) -> list[dict[str, Any]]:
-    """Expand fee components into a dated installment schedule."""
+def joined_midyear(start_on: Any, academic_year: str | None = None) -> date | None:
+    """The joining date when a child started after the session had begun.
+
+    Returns ``None`` for children who were already on the rolls on day one (or
+    whose date falls outside this session), so their schedule stays anchored
+    to the start of the year.
+    """
+    joined = as_date(start_on)
+    if joined is None:
+        return None
     anchor = academic_year_start(academic_year)
+    if anchor < joined < _shift_month(anchor, 12):
+        return joined
+    return None
+
+
+def build_installments(
+    components: list[dict[str, Any]],
+    academic_year: str | None = None,
+    start_on: Any = None,
+) -> list[dict[str, Any]]:
+    """Expand fee components into a dated installment schedule.
+
+    A child who joins mid-year is not billed for the months before they came:
+    charges whose period ended before ``start_on`` are dropped, and the charge
+    for the period they joined in falls due on the joining date itself. One-time
+    and annual fees therefore fall due on the day the child joins, not back in
+    April.
+    """
+    anchor = academic_year_start(academic_year)
+    joined = joined_midyear(start_on, academic_year)
     buckets: dict[date, list[dict[str, Any]]] = {}
 
     for comp in components:
@@ -66,8 +101,13 @@ def build_installments(
         if amount <= 0:
             continue
         freq = comp.get("frequency", "annual")
+        span = PERIOD_MONTHS.get(freq, 12)
         for offset in OFFSETS.get(freq, [0]):
             due = _shift_month(anchor, offset)
+            if joined is not None:
+                if _shift_month(anchor, offset + span) <= joined:
+                    continue  # this period was over before the child joined
+                due = max(due, joined)
             buckets.setdefault(due, []).append(
                 {"name": comp.get("name", "Fee"), "amount": amount, "frequency": freq}
             )
@@ -87,7 +127,11 @@ def build_installments(
 
 
 def scale_installments(
-    installments: list[dict[str, Any]], gross: float, net: float, academic_year: str | None = None
+    installments: list[dict[str, Any]],
+    gross: float,
+    net: float,
+    academic_year: str | None = None,
+    start_on: Any = None,
 ) -> list[dict[str, Any]]:
     """Rescale the schedule so ``sum(installment.amount) == net``.
 
@@ -102,7 +146,7 @@ def scale_installments(
         # in a single instalment at the start of the session.
         if net <= 0:
             return []
-        due = academic_year_start(academic_year)
+        due = joined_midyear(start_on, academic_year) or academic_year_start(academic_year)
         return [
             {
                 "label": f"{_MONTHS[due.month - 1]} {due.year}",
@@ -130,19 +174,135 @@ def scale_installments(
     return installments
 
 
+# How the parents agreed to pay the total. ``None`` (older plans) means the
+# schedule follows the class fee structure's own frequencies.
+PAYMENT_SCHEDULES: dict[str, int | None] = {
+    "full": 1,
+    "installments_2": 2,
+    "installments_3": 3,
+    "installments_4": 4,
+    "monthly": None,  # one per month left in the session
+}
+
+PAYMENT_SCHEDULE_LABELS: dict[str, str] = {
+    "full": "Full payment",
+    "installments_2": "2 instalments",
+    "installments_3": "3 instalments",
+    "installments_4": "4 instalments",
+    "monthly": "Monthly",
+}
+
+
+def months_left(academic_year: str | None = None, start_on: Any = None) -> int:
+    """Calendar months from the child's start month to the end of the session."""
+    anchor = academic_year_start(academic_year)
+    joined = joined_midyear(start_on, academic_year)
+    if joined is None:
+        return 12
+    return 12 - ((joined.year - anchor.year) * 12 + joined.month - anchor.month)
+
+
+def split_schedule(
+    net: float,
+    payment_schedule: str,
+    academic_year: str | None = None,
+    start_on: Any = None,
+) -> list[dict[str, Any]]:
+    """Split the agreed total into the instalments the parents chose.
+
+    Instalments run from the child's start (the joining date, or the start of
+    the session) to the end of the session and are spaced evenly across the
+    months that are left: three instalments over a full year fall in Apr, Aug
+    and Dec; two for a November joiner fall in Nov and Jan. A child cannot be
+    given more instalments than there are months left. Amounts are whole
+    rupees with the last one absorbing the remainder, so they add up exactly.
+    """
+    anchor = academic_year_start(academic_year)
+    first_due = joined_midyear(start_on, academic_year) or anchor
+    first_month = date(first_due.year, first_due.month, 1)
+    span = months_left(academic_year, start_on)
+
+    wanted = PAYMENT_SCHEDULES[payment_schedule]
+    count = span if wanted is None else max(1, min(wanted, span))
+    monthly = wanted is None
+
+    share = float(int(net / count))
+    rows = []
+    for n in range(count):
+        offset = (n * span) // count
+        due = first_due if n == 0 else _shift_month(first_month, offset)
+        amount = share if n < count - 1 else money(net - share * (count - 1))
+        label = f"{_MONTHS[due.month - 1]} {due.year}"
+        # Receipts prefix the month ("Dec 2026 - Monthly fee"), so it is not repeated here.
+        name = "Monthly fee" if monthly else (
+            "Full fee" if count == 1 else f"Instalment {n + 1} of {count}"
+        )
+        rows.append(
+            {
+                "label": label,
+                "due_date": due,
+                "amount": amount,
+                # Each row is a single charge; the plan's own payment_schedule
+                # says how the total was split.
+                "items": [{"name": name, "amount": amount,
+                           "frequency": "monthly" if monthly else "one_time"}],
+            }
+        )
+    return rows
+
+
+# Admissions in the first months of the session (April to June, when schools
+# reopen) count as joining at the start of the year rather than mid-term.
+START_OF_YEAR_MONTHS = 3
+
+
+def admission_timing(start_on: Any, academic_year: str | None = None) -> tuple[str, str]:
+    """("start" | "midterm", label) for the list's Admission column."""
+    joined = joined_midyear(start_on, academic_year)
+    anchor = academic_year_start(academic_year)
+    if joined is None or joined < _shift_month(anchor, START_OF_YEAR_MONTHS):
+        return "start", "Start of year"
+    return "midterm", f"Mid-term · {_MONTHS[joined.month - 1]} {joined.year}"
+
+
+def payment_type_label(plan: dict[str, Any] | None) -> str | None:
+    """What the list shows under "Payment type"."""
+    if not plan:
+        return None
+    chosen = plan.get("payment_schedule")
+    if chosen in PAYMENT_SCHEDULE_LABELS:
+        return PAYMENT_SCHEDULE_LABELS[chosen]
+    # Older plans follow the class structure; describe what that produced.
+    installments = plan.get("installments") or []
+    if len(installments) <= 1:
+        return "Full payment"
+    items = plan.get("items") or []
+    if items and all(i.get("frequency") == "monthly" for i in items):
+        return "Monthly"
+    return f"{len(installments)} instalments"
+
+
 def build_fee_plan(
     components: list[dict[str, Any]],
     academic_year: str | None = None,
     agreed_total: float | None = None,
     discount: float = 0,
     discount_reason: str | None = None,
+    start_on: Any = None,
+    payment_schedule: str | None = None,
 ) -> dict[str, Any]:
     """Build a student's fee plan.
 
     ``agreed_total`` is what the admin actually settled on with the parents and
     always wins. When it is omitted the plan falls back to
-    ``class total - discount``.
+    ``class total - discount``. ``start_on`` is the admission date: a child who
+    joins mid-year is scheduled from that date (see ``build_installments``).
+    ``payment_schedule`` (see ``PAYMENT_SCHEDULES``) splits the total into the
+    instalments the parents chose; it changes *when* money falls due, never how
+    much.
     """
+    if payment_schedule is not None and payment_schedule not in PAYMENT_SCHEDULES:
+        raise ValueError(f"Unknown payment schedule: {payment_schedule}")
     ay = academic_year or settings.academic_year
     items = [
         {
@@ -153,7 +313,7 @@ def build_fee_plan(
         for c in components
         if money(c.get("amount")) > 0
     ]
-    installments = build_installments(items, ay)
+    installments = build_installments(items, ay, start_on)
     gross = money(sum(i["amount"] for i in installments))
 
     if agreed_total is not None:
@@ -161,11 +321,15 @@ def build_fee_plan(
     else:
         net = money(max(0.0, gross - money(discount)))
 
-    installments = scale_installments(installments, gross, net, ay)
+    if payment_schedule is not None and net > 0:
+        installments = split_schedule(net, payment_schedule, ay, start_on)
+    else:
+        installments = scale_installments(installments, gross, net, ay, start_on)
 
     return {
         "academic_year": ay,
         "items": items,
+        "payment_schedule": payment_schedule,
         "installments": installments,
         "gross": gross,
         "agreed_total": net,
@@ -177,6 +341,29 @@ def build_fee_plan(
         "net_payable": net,
         "generated_at": now_utc(),
     }
+
+
+_KEEP = object()
+
+
+def redate_plan(plan: dict[str, Any], start_on: Any, payment_schedule: Any = _KEEP) -> dict[str, Any]:
+    """Re-lay an existing plan's schedule from the admission date.
+
+    The total the parents agreed to (``net_payable``) is kept exactly; only
+    when the instalments fall due changes. Used when an admission date is
+    corrected, when the payment type changes, and to repair plans built before
+    schedules honoured the admission date. The plan's payment type is kept
+    unless a new one is given.
+    """
+    schedule = plan.get("payment_schedule") if payment_schedule is _KEEP else payment_schedule
+    return build_fee_plan(
+        plan.get("items") or [],
+        academic_year=plan.get("academic_year"),
+        agreed_total=money(plan.get("net_payable", 0)),
+        discount_reason=plan.get("discount_reason"),
+        start_on=start_on,
+        payment_schedule=schedule,
+    )
 
 
 def allocate(
@@ -243,7 +430,7 @@ def auto_allocate_items(
     return items
 
 
-def _as_date(value: Any) -> date | None:
+def as_date(value: Any) -> date | None:
     if hasattr(value, "date"):  # datetime coming back from Mongo
         return value.date()
     return value if isinstance(value, date) else None
@@ -258,7 +445,7 @@ def apply_next_due_override(
     so the row's status is recomputed from it. Rows that are already settled,
     and later instalments, are left on the automatic schedule.
     """
-    due_on = _as_date(override)
+    due_on = as_date(override)
     if due_on is None:
         return rows
 

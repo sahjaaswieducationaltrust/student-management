@@ -20,6 +20,7 @@ Each exits `0` on success and prints a per-check `OK` / `FAIL` line.
 | `test_advances_mongo.py` | Real MongoDB transaction test in a unique `advance_test_*` temporary database: simultaneous salary saves apply one deduction, and cancellation restores the balance. Drops only its own temporary database afterward; requires Atlas or a replica set. |
 | `test_e2e_core.py` | Login, roles, classes, enrolment, payments, receipts + PDF, cancellation, attendance, dashboard, reports, validation guard rails. |
 | `test_e2e_fees.py` | Negotiated fee agreement (below / above standard), first instalment collected at enrolment, dues filters and totals, re-negotiating a fee after payments exist. |
+| `test_payment_types.py` | Offline API checks (in-memory database): enrolling a mid-term joiner on 2 instalments, older plans keeping the class schedule, switching to monthly without changing the total or payments, re-dating on an admission-date correction. Run `..venvScriptspython.exe -m unittest tests.test_payment_types`. |
 
 ## Safety
 

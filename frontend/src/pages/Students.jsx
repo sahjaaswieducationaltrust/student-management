@@ -194,6 +194,8 @@ export default function Students() {
                     <th>Child</th>
                     <th>Admission no.</th>
                     <th>Class</th>
+                    <th>Admission</th>
+                    <th>Payment type</th>
                     <th>Guardian contact</th>
                     <th className="num">Total fee</th>
                     <th className="num">Paid</th>
@@ -225,6 +227,23 @@ export default function Students() {
                       </td>
                       <td className="muted nowrap">{s.admission_no}</td>
                       <td>{s.classroom_name || <span className="muted">—</span>}</td>
+                      <td className="nowrap">
+                        <span className={`badge ${s.admission_type === 'midterm' ? 'amber' : 'brand'}`}>
+                          {s.admission_type === 'midterm' ? 'Mid-term' : 'Start'}
+                        </span>
+                        <div className="cell-sub">
+                          {s.admission_date ? `Joined ${formatDate(s.admission_date)}` : s.admission_label}
+                        </div>
+                      </td>
+                      <td className="nowrap">
+                        {s.payment_type_label || <span className="muted">—</span>}
+                        {s.fee_plan?.installments?.length > 1 && (
+                          <div className="cell-sub">
+                            {s.fee_plan.installments.length} dues till{' '}
+                            {formatDate(s.fee_plan.installments[s.fee_plan.installments.length - 1].due_date)}
+                          </div>
+                        )}
+                      </td>
                       <td>
                         <div>{s.guardian?.primary_phone}</div>
                         <div className="cell-sub">{s.guardian?.father_name || s.guardian?.mother_name || ''}</div>

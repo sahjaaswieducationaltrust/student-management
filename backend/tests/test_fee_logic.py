@@ -375,6 +375,132 @@ check("a child already on the right rate raises no note",
 check("a child not in daycare raises no note",
       eligibility_note({"enrolled": False}, date(2020, 1, 1)) is None)
 
+print("\n[7m] Mid-year joiners are scheduled from their admission date")
+from app.services.fees import redate_plan
+
+# Daycare joiner in December: billed Dec-Mar only, first month due on joining.
+dc = build_fee_plan([{"name": "Daycare", "amount": 3000, "frequency": "monthly"}],
+                    "2026-27", agreed_total=12000, start_on=date(2026, 12, 2))
+dues = [i["due_date"] for i in dc["installments"]]
+check("monthly joiner: 4 months, Dec..Mar", dues == [date(2026, 12, 2), date(2027, 1, 1),
+      date(2027, 2, 1), date(2027, 3, 1)], dues)
+check("monthly joiner: 3000 a month", [i["amount"] for i in dc["installments"]] == [3000.0] * 4)
+rows = allocate(dc["installments"], 3000, today=date(2026, 12, 3))
+check("monthly joiner who paid December is not overdue",
+      not any(r["status"] == "overdue" for r in rows), [r["status"] for r in rows])
+
+# Annual fee for a November joiner falls due on joining, not back in April.
+an = build_fee_plan([{"name": "Tuition", "amount": 46000, "frequency": "annual"}], "2026-27",
+                    agreed_total=22600, start_on=datetime(2026, 11, 24, tzinfo=timezone.utc))
+check("annual joiner: single instalment on admission date",
+      [(i["due_date"], i["amount"]) for i in an["installments"]] == [(date(2026, 11, 24), 22600.0)])
+
+# Term fee for a September joiner: the Aug-Nov term is due on joining, Dec term stays.
+tm = build_fee_plan([{"name": "Kit", "amount": 3000, "frequency": "term"}], "2026-27",
+                    start_on=date(2026, 9, 10))
+check("term joiner: current + later terms only",
+      [i["due_date"] for i in tm["installments"]] == [date(2026, 9, 10), date(2026, 12, 1)])
+check("term joiner without agreed fee pays only the terms left", tm["net_payable"] == 6000.0)
+
+# Children on the rolls before the session started keep the April schedule.
+old = build_fee_plan(COMPONENTS, "2026-27", start_on=date(2025, 6, 2))
+check("pre-session admission keeps April anchor",
+      old["installments"][0]["due_date"] == date(2026, 4, 1))
+check("pre-session admission keeps 12 months", len(old["installments"]) == 12)
+
+# Agreed total with no class structure is dated on joining too.
+bare = build_fee_plan([], "2026-27", agreed_total=21000, start_on=date(2026, 11, 28))
+check("agreed-only plan due on joining", bare["installments"][0]["due_date"] == date(2026, 11, 28))
+
+# Re-dating an old April-anchored plan keeps the agreed total to the paisa.
+legacy = build_fee_plan([{"name": "Admission Fee", "amount": 2100, "frequency": "monthly"},
+                         {"name": "Daycare", "amount": 2100, "frequency": "monthly"}],
+                        "2026-27", agreed_total=21000)
+fixed = redate_plan(legacy, date(2026, 7, 7))
+check("redate keeps agreed total", fixed["net_payable"] == 21000.0
+      and money(sum(i["amount"] for i in fixed["installments"])) == 21000.0)
+check("redate starts in July", fixed["installments"][0]["due_date"] == date(2026, 7, 7)
+      and len(fixed["installments"]) == 9, [i["due_date"] for i in fixed["installments"]])
+
+print("\n[7n] Payment type chosen by the parents")
+from app.services.fees import admission_timing, payment_type_label
+
+ANNUAL = [{"name": "Tuition", "amount": 48000, "frequency": "annual"}]
+
+
+def plan_for(schedule, start, total=48000):
+    return build_fee_plan(ANNUAL, "2026-27", agreed_total=total, start_on=start,
+                          payment_schedule=schedule)
+
+
+three = plan_for("installments_3", date(2025, 6, 9))
+check("3 instalments over the full year: Apr / Aug / Dec",
+      [i["due_date"] for i in three["installments"]]
+      == [date(2026, 4, 1), date(2026, 8, 1), date(2026, 12, 1)])
+check("3 instalments: 16000 each", [i["amount"] for i in three["installments"]] == [16000.0] * 3)
+four = plan_for("installments_4", date(2025, 6, 9))
+check("4 instalments: Apr / Jul / Oct / Jan",
+      [i["due_date"] for i in four["installments"]]
+      == [date(2026, 4, 1), date(2026, 7, 1), date(2026, 10, 1), date(2027, 1, 1)])
+june3 = plan_for("installments_3", date(2026, 6, 1))
+check("June joiner, 3 instalments: Jun / Sep / Dec",
+      [i["due_date"] for i in june3["installments"]]
+      == [date(2026, 6, 1), date(2026, 9, 1), date(2026, 12, 1)])
+nov2 = plan_for("installments_2", date(2026, 11, 24), 22600)
+check("November joiner, 2 instalments: on joining and in January",
+      [(i["due_date"], i["amount"]) for i in nov2["installments"]]
+      == [(date(2026, 11, 24), 11300.0), (date(2027, 1, 1), 11300.0)])
+aug_m = plan_for("monthly", date(2026, 8, 15))
+check("August joiner, monthly: 8 months of 6000",
+      len(aug_m["installments"]) == 8 and {i["amount"] for i in aug_m["installments"]} == {6000.0})
+dec_m = plan_for("monthly", date(2026, 12, 20), 12000)
+check("late-December joiner, monthly: Dec 20 then Jan / Feb / Mar",
+      [i["due_date"] for i in dec_m["installments"]]
+      == [date(2026, 12, 20), date(2027, 1, 1), date(2027, 2, 1), date(2027, 3, 1)])
+feb4 = plan_for("installments_4", date(2027, 2, 10), 10000)
+check("never more instalments than months left", len(feb4["installments"]) == 2)
+full = plan_for("full", date(2026, 7, 9), 40000)
+check("full payment: one instalment on joining",
+      [(i["due_date"], i["amount"]) for i in full["installments"]] == [(date(2026, 7, 9), 40000.0)])
+
+odd = plan_for("installments_3", date(2026, 6, 27), 41739.13)
+check("odd total splits to the paisa",
+      money(sum(i["amount"] for i in odd["installments"])) == 41739.13
+      and odd["net_payable"] == 41739.13, [i["amount"] for i in odd["installments"]])
+check("payment type is stored on the plan", odd["payment_schedule"] == "installments_3")
+check("standard fee unaffected by payment type", odd["gross"] == 48000.0)
+
+# Switching type later keeps the total and what has been paid allocates the same way.
+switched = redate_plan(odd, date(2026, 6, 27), "monthly")
+check("switching to monthly keeps the agreed total",
+      switched["net_payable"] == 41739.13
+      and money(sum(i["amount"] for i in switched["installments"])) == 41739.13)
+check("redate keeps the chosen type", redate_plan(odd, date(2026, 7, 1))["payment_schedule"] == "installments_3")
+
+# Monthly from August, paid 28,600 by 3 Dec: Aug-Nov are settled and only the
+# unpaid 1,400 of December (due 1 Dec) is overdue - not the whole 19,400 balance.
+rows = allocate(aug_m["installments"], 28600, today=date(2026, 12, 3))
+check("monthly payer: only the current month's shortfall is overdue",
+      money(sum(r["balance"] for r in rows if r["status"] == "overdue")) == 1400.0
+      and [r["status"] for r in rows][:4] == ["paid"] * 4, [r["status"] for r in rows])
+rows = allocate(aug_m["installments"], 30000, today=date(2026, 12, 3))
+check("monthly payer who paid December is not overdue",
+      not any(r["status"] == "overdue" for r in rows))
+
+check("label: chosen type", payment_type_label(three) == "3 instalments")
+check("label: older one-lump plan", payment_type_label(build_fee_plan(ANNUAL, "2026-27")) == "Full payment")
+check("label: older monthly plan", payment_type_label(dc) == "Monthly")
+check("admission before session = start", admission_timing(date(2025, 6, 9), "2026-27")[0] == "start")
+check("June admission = start", admission_timing(date(2026, 6, 1), "2026-27")[0] == "start")
+check("November admission = mid-term",
+      admission_timing(datetime(2026, 11, 24, tzinfo=timezone.utc), "2026-27")
+      == ("midterm", "Mid-term · Nov 2026"))
+try:
+    plan_for("weekly", None)
+    check("unknown payment type rejected", False)
+except ValueError:
+    check("unknown payment type rejected", True)
+
 print("\n[8] FastAPI app / OpenAPI schema")
 from app.main import app
 schema = app.openapi()

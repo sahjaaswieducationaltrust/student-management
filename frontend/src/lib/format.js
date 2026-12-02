@@ -88,6 +88,16 @@ export const FEE_CATEGORIES = [
 
 export const isFreeCategory = (value) => !!value && value !== 'regular'
 
+// How the parents pay the agreed total. Mirrors PAYMENT_SCHEDULES in
+// backend/app/services/fees.py; instalments run from the joining date to March.
+export const PAYMENT_SCHEDULES = [
+  { value: 'installments_3', label: '3 instalments (standard)' },
+  { value: 'installments_2', label: '2 instalments' },
+  { value: 'installments_4', label: '4 instalments' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'full', label: 'Full payment (one time)' },
+]
+
 export function feeCategoryLabel(value) {
   const found = FEE_CATEGORIES.find((c) => c.value === value)
   if (!found) return 'Regular'

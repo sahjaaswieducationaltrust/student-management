@@ -54,6 +54,16 @@ class FeeCategory(str, Enum):
     financial_aid = "financial_aid"
 
 
+class PaymentSchedule(str, Enum):
+    """How the parents agreed to pay the total (services/fees.PAYMENT_SCHEDULES)."""
+
+    full = "full"
+    installments_2 = "installments_2"
+    installments_3 = "installments_3"
+    installments_4 = "installments_4"
+    monthly = "monthly"
+
+
 FREE_FEE_CATEGORIES: frozenset[FeeCategory] = frozenset(
     c for c in FeeCategory if c is not FeeCategory.regular
 )
@@ -248,6 +258,8 @@ class StudentCreate(StudentBase):
     # standard fee structure total is used as-is.
     agreed_fee: float | None = Field(default=None, ge=0)
     fee_note: str | None = Field(default=None, max_length=200)
+    # How the agreed total is split; omitted follows the class fee structure.
+    payment_schedule: PaymentSchedule | None = None
     initial_payment: InitialPayment | None = None
 
 
@@ -272,6 +284,7 @@ class StudentUpdate(BaseModel):
 class FeePlanOut(BaseModel):
     academic_year: str
     items: list[FeeComponent] = []
+    payment_schedule: PaymentSchedule | None = None
     installments: list[Installment] = []
     gross: float = 0  # standard total from the class fee structure
     agreed_total: float = 0  # what was actually agreed with the parents
@@ -309,6 +322,10 @@ class StudentOut(StudentBase):
     # Set by the admin while collecting an instalment; overrides the date the
     # schedule would otherwise have computed.
     next_due_override: date | None = None
+    # "Payment type" and "Admission" columns of the children list.
+    payment_type_label: str | None = None
+    admission_type: Literal["start", "midterm"] = "start"
+    admission_label: str = "Start of year"
 
 
 class StudentCreatedOut(StudentOut):
@@ -450,6 +467,8 @@ class FeePlanAssign(BaseModel):
     discount_reason: str | None = None
     # A concession category wins over agreed_fee and zeroes the plan.
     fee_category: FeeCategory | None = None
+    # Omitted keeps the child's current payment type.
+    payment_schedule: PaymentSchedule | None = None
 
 
 class PaymentItem(BaseModel):
