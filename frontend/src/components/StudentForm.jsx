@@ -6,6 +6,7 @@ import {
   FEE_CATEGORIES,
   FEE_PARTICULARS,
   PAYMENT_MODES,
+  PAYMENT_SCHEDULES,
   annualTotal,
   isFreeCategory,
   money,
@@ -52,6 +53,7 @@ const blank = {
   // fee agreement (new enrolments only)
   agreed_fee: '',
   fee_note: '',
+  payment_schedule: 'installments_3',
   collect_initial: false,
   initial_amount: '',
   initial_mode: 'cash',
@@ -169,7 +171,7 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
       'id', 'admission_no', 'full_name', 'age', 'classroom_name', 'created_at',
       'fee_plan', 'fee_summary', 'fee_category_label', 'next_due_override',
       'initial_receipt',
-      'agreed_fee', 'fee_note', 'collect_initial', 'initial_amount',
+      'agreed_fee', 'fee_note', 'payment_schedule', 'collect_initial', 'initial_amount',
       'initial_mode', 'initial_reference', 'initial_date', 'initial_particulars',
       'daycare_enrolled', 'daycare_hours', 'daycare_rate', 'daycare_note',
       'daycare_note_text',
@@ -191,6 +193,7 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
     if (!student) {
       if (form.agreed_fee !== '') payload.agreed_fee = agreedFee
       if (form.fee_note) payload.fee_note = form.fee_note
+      if (!freeSeat && form.payment_schedule) payload.payment_schedule = form.payment_schedule
       if (form.collect_initial && initialAmount > 0) {
         payload.initial_payment = {
           amount: initialAmount,
@@ -377,7 +380,23 @@ export default function StudentForm({ student, classrooms, onClose, onSaved }) {
                 className={difference < 0 ? 'text-green' : difference > 0 ? 'text-red' : ''}
               />
             </Field>
-            <Field label="Reason / note for the agreed fee" className="full">
+            <Field
+              label="Payment type"
+              hint={
+                form.payment_schedule === 'monthly'
+                  ? 'One due each month from the admission month to March'
+                  : 'Spread from the admission date to March — a mid-term joiner gets fewer months'
+              }
+            >
+              <select value={form.payment_schedule} onChange={set('payment_schedule')}>
+                {PAYMENT_SCHEDULES.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Reason / note for the agreed fee">
               <input
                 value={form.fee_note}
                 onChange={set('fee_note')}

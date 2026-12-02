@@ -6,7 +6,7 @@ import { useToast } from '../components/Toast'
 import { Card, ChildAvatar, Empty, Field, Loading, Modal, StatusBadge } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
 import api, { errorMessage } from '../lib/api'
-import { formatDate, modeLabel, money, titleCase } from '../lib/format'
+import { PAYMENT_SCHEDULES, formatDate, modeLabel, money, titleCase } from '../lib/format'
 
 function FeePlanDialog({ student, ledger, onClose, onSaved }) {
   const toast = useToast()
@@ -14,6 +14,9 @@ function FeePlanDialog({ student, ledger, onClose, onSaved }) {
   const standard = plan.gross || 0
   const [agreed, setAgreed] = useState(String(plan.net_payable ?? plan.gross ?? ''))
   const [reason, setReason] = useState(plan.discount_reason || '')
+  const currentSchedule = plan.payment_schedule || ''
+  const [schedule, setSchedule] = useState(currentSchedule)
+  const scheduleChanged = schedule !== currentSchedule
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -36,6 +39,7 @@ function FeePlanDialog({ student, ledger, onClose, onSaved }) {
         use_classroom_structure: true,
         agreed_fee: agreedFee,
         discount_reason: reason || null,
+        ...(schedule ? { payment_schedule: schedule } : {}),
       })
       toast.success('Fee plan updated')
       onSaved(data)
@@ -97,6 +101,31 @@ function FeePlanDialog({ student, ledger, onClose, onSaved }) {
             onChange={(e) => setAgreed(e.target.value)}
           />
         </Field>
+        <Field
+          label="Payment type"
+          hint={`Instalments run from ${
+            student.admission_type === 'midterm' ? 'the joining date' : 'the start of the year'
+          } to March. The total stays the same.`}
+        >
+          <select value={schedule} onChange={(e) => setSchedule(e.target.value)}>
+            {!currentSchedule && (
+              <option value="">
+                Keep current — {student.payment_type_label || 'as per class fee structure'}
+              </option>
+            )}
+            {PAYMENT_SCHEDULES.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {scheduleChanged && ledger?.next_due_override && (
+          <div className="alert info">
+            The next-due date set earlier ({formatDate(ledger.next_due_override)}) belongs to the
+            old payment type and will be cleared — the new instalment dates apply instead.
+          </div>
+        )}
         <Field label="Reason / note">
           <input
             value={reason}
@@ -252,7 +281,13 @@ export default function StudentDetail() {
         <div className="stack">
           <Card
             title="Instalment schedule"
-            subtitle={ledger?.academic_year ? `Academic year ${ledger.academic_year}` : undefined}
+            subtitle={[
+              ledger?.academic_year && `Academic year ${ledger.academic_year}`,
+              student.payment_type_label,
+              student.admission_label,
+            ]
+              .filter(Boolean)
+              .join(' · ') || undefined}
             bodyClass="tight"
             actions={
               canManage && (
