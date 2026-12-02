@@ -33,7 +33,7 @@ To use different artwork, drop your file into `backend/app/assets/` and
 | **Receipts** | Sequential receipt numbers (`RCP/2026-27/00001`), amount in words (Indian numbering), print view and PDF download |
 | **Attendance** | Daily class roll call (present / absent / late / holiday), per-child attendance % over 30 days |
 | **Reports** | Collection by month / mode / class, outstanding & overdue dues, CSV export |
-| **Expenses & profit** | Paid salaries with salary month and recipient, activities, functions, goods/items, rent, utilities and other expenses; edit entries, admin cancellation with reason, date/category filters, monthly fee income, expenses and net profit/loss |
+| **Expenses & profit** | Paid salaries with salary month and recipient, activities, functions, goods/items, rent, utilities and other expenses; salaries **recorded as paid automatically on the 1st** of each month (advance recoveries included), month-by-month ledger view, edit entries, admin cancellation with reason, date/category filters, monthly fee income, expenses and net profit/loss |
 | **Additional income** | Daycare outside existing agreements, special classes, tuition, karate and other charges; received/expected status, backdated entries, academic-year totals, edits and admin cancellation |
 | **Users** | Admin / staff / teacher roles, password change, account enable-disable |
 
@@ -239,11 +239,34 @@ Open **Finance → Salary Advances → Record advance**, select a teaching or
 non-teaching employee, and enter the amount already given, date, payment mode
 and optional reference/notes. The employee must be active with a saved salary.
 
-Recovery is **20% of the original advance per month**, with no interest, starting
-the month after the advance date. For example, ₹5,000 given in September creates
-₹1,000 installments for October, November, December, January and February.
-The final installment absorbs any rounding difference. Schedules continue
-across academic-year boundaries.
+Recovery is in **equal monthly parts over 5 salaries** by default (choose 1–12
+under *Recover over*), with no interest, starting the month after the advance
+date. For example, ₹5,000 given in September creates ₹1,000 installments for
+October, November, December, January and February. The final installment
+absorbs any rounding difference. Schedules continue across academic-year
+boundaries.
+
+**Top up** on an open advance records more money given to the same employee
+and/or a new number of recovery months. Installments already due are kept as
+they were; the rest of the new total is spread equally from the month after the
+top-up date. Recoveries already taken are never changed. A top-up of 0 only
+changes the months.
+
+### Salaries are recorded as paid on the 1st
+
+Salaries are paid on the 1st of each month, so once a month has started each
+active employee's salary for it is recorded as **paid automatically** (dated the
+1st, or the joining date for someone who joins mid-month), including any advance
+recovery that is due. This happens the first time anyone opens the dashboard,
+Expenses or Salary Advances after the 1st. It starts from `SALARY_AUTOPAY_FROM`
+(default `2026-09`; set it empty to switch the feature off) and:
+
+- leaves alone any month that already has a salary entry for that employee —
+  paid, planned, partial or cancelled — so hand-entered amounts are never doubled;
+- uses the employee's current saved salary for a full month;
+- never posts the same salary twice (unique `auto_salary_key`); cancelling an
+  automatic entry (e.g. unpaid leave) does not bring it back — record the
+  actual amount by hand instead.
 
 When recording a salary in **Expenses**, select the employee and salary month
 and enter the **gross salary amount**. The payout preview shows the recovery
