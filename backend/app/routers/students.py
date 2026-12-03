@@ -104,6 +104,15 @@ async def enrich(db: AsyncDatabase, doc: dict, paid: float | None = None) -> dic
     return out
 
 
+def plan_start(student: dict, plan: dict | None):
+    """Schedule start: a later agreed start kept on the plan, else the admission date."""
+    admitted = as_date(student.get("admission_date"))
+    agreed = as_date((plan or {}).get("schedule_start"))
+    if agreed and (admitted is None or agreed > admitted):
+        return agreed
+    return student.get("admission_date")
+
+
 async def _rebuild_plan(db: AsyncDatabase, student: dict, daycare: dict | None) -> dict:
     """Regenerate a plan from the class structure plus the daycare add-on.
 
@@ -148,7 +157,7 @@ async def _rebuild_plan(db: AsyncDatabase, student: dict, daycare: dict | None) 
         components,
         academic_year=academic_year,
         discount_reason=plan.get("discount_reason"),
-        start_on=student.get("admission_date"),
+        start_on=plan_start(student, plan),
         payment_schedule=plan.get("payment_schedule"),
         monthly_amount=plan.get("monthly_amount"),
     )
@@ -158,7 +167,7 @@ async def _rebuild_plan(db: AsyncDatabase, student: dict, daycare: dict | None) 
             academic_year=academic_year,
             discount=money(rebuilt["gross"] * share),
             discount_reason=plan.get("discount_reason"),
-            start_on=student.get("admission_date"),
+            start_on=plan_start(student, plan),
             payment_schedule=plan.get("payment_schedule"),
             monthly_amount=plan.get("monthly_amount"),
         )
@@ -560,7 +569,7 @@ async def assign_fee_plan(student_id: str, payload: FeePlanAssign, db: DbDep):
             agreed_total=0.0 if free_seat else payload.agreed_fee,
             discount=0 if free_seat else payload.discount,
             discount_reason=reason,
-            start_on=student.get("admission_date"),
+            start_on=plan_start(student, previous_plan),
             payment_schedule=None if free_seat else schedule,
             monthly_amount=monthly_amount,
         )

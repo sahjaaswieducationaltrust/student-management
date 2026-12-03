@@ -12,7 +12,7 @@ proportionally over the schedule when the plan is generated, so payments can be
 allocated straight against the installments (first-due first).
 """
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from ..config import settings
@@ -487,6 +487,8 @@ def build_fee_plan(
         "items": items,
         "payment_schedule": payment_schedule,
         "monthly_amount": money(monthly_amount) if payment_schedule == "monthly" and monthly_amount else None,
+        # Where the schedule starts (admission date, or a later agreed start).
+        "schedule_start": as_date(start_on),
         "installments": installments,
         "gross": gross,
         "agreed_total": net,
@@ -528,8 +530,27 @@ def redate_plan(plan: dict[str, Any], start_on: Any, payment_schedule: Any = _KE
     )
 
 
+def overdue_from(due_date: date, within_month: bool) -> date:
+    """First day an unpaid instalment counts as overdue.
+
+    Monthly payers settle a month's fee at any time during that month, so for
+    them it becomes overdue on the 1st of the next month (December's fee on
+    1 January). Other instalments are overdue the day after they fall due.
+    """
+    if within_month:
+        return _shift_month(date(due_date.year, due_date.month, 1), 1)
+    return due_date + timedelta(days=1)
+
+
+def pays_within_month(plan: dict[str, Any] | None) -> bool:
+    return (plan or {}).get("payment_schedule") in ("monthly", MONTH_TO_MONTH)
+
+
 def allocate(
-    installments: list[dict[str, Any]], amount_paid: float, today: date | None = None
+    installments: list[dict[str, Any]],
+    amount_paid: float,
+    today: date | None = None,
+    within_month: bool = False,
 ) -> list[dict[str, Any]]:
     """Spread ``amount_paid`` across the schedule, earliest due date first."""
     today = today or date.today()
@@ -547,7 +568,7 @@ def allocate(
 
         if balance <= 0.004:
             status = "paid"
-        elif due_date and due_date < today:
+        elif due_date and today >= overdue_from(due_date, within_month):
             status = "overdue"
         elif paid > 0:
             status = "partial"
@@ -634,7 +655,9 @@ def summarise(
     installments = plan.get("installments", [])
     net = money(plan.get("net_payable", 0))
     paid = money(total_paid)
-    rows = apply_next_due_override(allocate(installments, paid), next_due_override)
+    rows = apply_next_due_override(
+        allocate(installments, paid, within_month=pays_within_month(plan)), next_due_override
+    )
     next_due = next((r for r in rows if r["balance"] > 0), None)
     if next_due is None and plan.get("payment_schedule") == MONTH_TO_MONTH:
         # Everything charged is settled: show the coming month, which is not owed yet.
