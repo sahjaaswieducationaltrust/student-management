@@ -19,6 +19,8 @@ function FeePlanDialog({ student, ledger, onClose, onSaved }) {
   const scheduleChanged = schedule !== currentSchedule
   const monthByMonth = schedule === 'month_to_month'
   const [monthly, setMonthly] = useState(String(plan.monthly_amount || student.daycare?.monthly_fee || ''))
+  // Monthly with a fixed amount: the first instalment carries the rest of the total.
+  const [fixedMonthly, setFixedMonthly] = useState(plan.payment_schedule === 'monthly' && plan.monthly_amount ? String(plan.monthly_amount) : '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -44,6 +46,7 @@ function FeePlanDialog({ student, ledger, onClose, onSaved }) {
             agreed_fee: agreedFee,
             discount_reason: reason || null,
             ...(schedule ? { payment_schedule: schedule } : {}),
+            ...(schedule === 'monthly' && Number(fixedMonthly) > 0 ? { monthly_amount: Number(fixedMonthly) } : {}),
           })
       toast.success('Fee plan updated')
       onSaved(data)
@@ -138,6 +141,18 @@ function FeePlanDialog({ student, ledger, onClose, onSaved }) {
             ))}
           </select>
         </Field>
+        {schedule === 'monthly' && (
+          <Field
+            label="Fixed amount per month (optional)"
+            hint={
+              Number(fixedMonthly) > 0 && agreedFee > 0
+                ? `The first month takes the rest — e.g. a kit or months before monthly payments began. Leave empty to split the total equally.`
+                : 'Leave empty to split the total equally across the months.'
+            }
+          >
+            <input aria-label="Fixed amount per month" type="number" min="1" step="0.01" value={fixedMonthly} onChange={(e) => setFixedMonthly(e.target.value)} placeholder="e.g. 3600" />
+          </Field>
+        )}
         {scheduleChanged && ledger?.next_due_override && (
           <div className="alert info">
             The next-due date set earlier ({formatDate(ledger.next_due_override)}) belongs to the

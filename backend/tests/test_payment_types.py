@@ -134,6 +134,33 @@ class PaymentTypeTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/students", json=body).status_code, 422)
 
 
+class FixedMonthlyTests(PaymentTypeTests):
+    """Monthly with a fixed amount: the first instalment carries the rest (kit, earlier months)."""
+
+    def test_aarna_structure(self):
+        # 3,600 a month for 10 months + 7,000 kit = 43,000; joined 15 Aug, pays monthly.
+        child = self.enrol(admission_date="2026-08-15", agreed_fee=48000)
+        self.pay(child["id"], 28600)
+        r = self.client.post(f"/api/students/{child['id']}/fee-plan", json={
+            "agreed_fee": 43000, "payment_schedule": "monthly", "monthly_amount": 3600})
+        self.assertEqual(r.status_code, 200, r.text)
+        out = r.json()
+        rows = [(i["due_date"], i["amount"]) for i in out["fee_plan"]["installments"]]
+        self.assertEqual(rows[0], ("2026-08-15", 17800.0))
+        self.assertEqual([a for _, a in rows[1:]], [3600.0] * 7)
+        self.assertEqual(out["fee_plan"]["monthly_amount"], 3600.0)
+        self.assertEqual(out["fee_summary"]["balance"], 14400.0)  # Dec, Jan, Feb, Mar
+        # Re-saving without the amount keeps it.
+        again = self.client.post(f"/api/students/{child['id']}/fee-plan", json={"agreed_fee": 43000}).json()
+        self.assertEqual(again["fee_plan"]["installments"][1]["amount"], 3600.0)
+
+    def test_amount_that_does_not_fit_is_rejected(self):
+        child = self.enrol(admission_date="2026-08-15", agreed_fee=20000)
+        r = self.client.post(f"/api/students/{child['id']}/fee-plan", json={
+            "agreed_fee": 20000, "payment_schedule": "monthly", "monthly_amount": 3600})
+        self.assertEqual(r.status_code, 422)
+
+
 class _Collection(Collection):
     """Adds the update operators the month-by-month endpoints use."""
 
