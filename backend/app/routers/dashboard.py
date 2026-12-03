@@ -6,6 +6,7 @@ from ..config import settings
 from ..deps import DbDep, get_current_user
 from ..schemas import DashboardStats
 from ..utils import encode_dates, money, person_name, serialize
+from ..services.fees import effective_plan
 from ..services.finance import academic_period, income_query, active_fee_students, agreed_fee_total
 from ..services.salary_autopay import ensure_salaries_posted
 
@@ -67,7 +68,7 @@ async def dashboard(db: DbDep):
     expected = agreed_fee_total(active)
     outstanding = 0.0
     for student in active:
-        net = money((student.get("fee_plan") or {}).get("net_payable", 0))
+        net = money(effective_plan(student.get("fee_plan")).get("net_payable", 0))
         outstanding += max(0.0, net - paid_map.get(str(student["_id"]), 0.0))
 
     collected_cursor = await db.payments.aggregate(

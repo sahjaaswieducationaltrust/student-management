@@ -38,14 +38,18 @@ class AdvanceInput(BaseModel):
 
 
 class TopUpInput(BaseModel):
-    """More money on an existing advance, and/or a new number of recovery months.
+    """Edit an advance's recovery, optionally adding more money (a top-up).
 
-    An amount of 0 only re-spreads what is still to be recovered.
+    An amount of 0 only changes how the balance is recovered: either a fixed
+    ``monthly_amount`` or ``months`` equal parts, from ``start_month`` (default:
+    the month after ``issued_on``).
     """
     model_config = ConfigDict(str_strip_whitespace=True)
     amount: Decimal = Field(default=Decimal(0), ge=0, max_digits=12, decimal_places=2)
     issued_on: date
     months: int = Field(default=DEFAULT_RECOVERY_MONTHS, ge=1, le=12)
+    monthly_amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    start_month: str | None = Field(default=None, pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
     mode: PaymentMode = PaymentMode.cash
     reference: str = Field(default='', max_length=150)
     notes: str = Field(default='', max_length=2000)
@@ -128,7 +132,10 @@ async def top_up_advance(advance_id: str, payload: TopUpInput, db: DbDep, user: 
             return serialize(doc)  # the same click arriving twice
         if payload.issued_on < doc['issued_on'].date():
             raise HTTPException(422, 'The top-up date cannot be before the original advance')
-        first_month = next_month(payload.issued_on.isoformat()[:7])
+        earliest = next_month(payload.issued_on.isoformat()[:7])
+        first_month = payload.start_month or earliest
+        if first_month < earliest:
+            raise HTTPException(422, f'Recovery can start from {earliest} at the earliest')
         entries = await db.expenses.find({'category': 'salary', 'cancelled': {'$ne': True}}, session=session).to_list(None)
         name = person_name(person.get('first_name'), person.get('last_name'))
         if salary_recorded_from(entries, doc['employee_key'], name, first_month):
@@ -137,8 +144,10 @@ async def top_up_advance(advance_id: str, payload: TopUpInput, db: DbDep, user: 
         new_total = round(doc['amount'] + float(payload.amount), 2)
         if payload.amount == 0 and cents(new_total) <= recovered:
             raise HTTPException(422, 'This advance is already fully recovered')
-        schedule = respread_schedule(doc['schedule'], new_total, first_month, payload.months)
-        event = {**encode_dates(payload.model_dump(exclude={'request_id'})), 'amount': float(payload.amount),
+        schedule = respread_schedule(doc['schedule'], new_total, first_month, payload.months,
+                                     recovered, payload.monthly_amount)
+        event = {**encode_dates(payload.model_dump(exclude={'request_id', 'monthly_amount'})), 'amount': float(payload.amount),
+                 'monthly_amount': float(payload.monthly_amount) if payload.monthly_amount else None,
                  'request_id': request_id, 'created_at': now_utc(), 'created_by': user['id']}
         updated = await db.salary_advances.find_one_and_update(
             {'_id': doc['_id']},

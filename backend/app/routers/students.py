@@ -9,6 +9,8 @@ from ..deps import CurrentUser, DbDep, get_current_user, require_roles
 from ..schemas import (
     FEE_CATEGORY_LABELS,
     FeeCategory,
+    BillingEndUpdate,
+    BillingMonthUpdate,
     FeePlanAssign,
     StudentCreate,
     StudentCreatedOut,
@@ -20,9 +22,12 @@ from ..schemas import (
 from ..services.counters import next_admission_no
 from ..services.daycare import build_enrolment, eligibility_note, fee_component
 from ..services.fees import (
+    MONTH_TO_MONTH,
     admission_timing,
     as_date,
     build_fee_plan,
+    effective_plan,
+    month_to_month_plan,
     payment_type_label,
     redate_plan,
     summarise,
@@ -88,7 +93,11 @@ async def enrich(db: AsyncDatabase, doc: dict, paid: float | None = None) -> dic
     )
     out["daycare_eligibility_note"] = eligibility_note(doc.get("daycare"), doc.get("date_of_birth"))
     plan = doc.get("fee_plan")
-    out["payment_type_label"] = payment_type_label(plan) if plan and plan.get("net_payable") else None
+    if plan and plan.get("payment_schedule") == MONTH_TO_MONTH:
+        out["fee_plan"] = serialize(effective_plan(plan))
+        out["payment_type_label"] = payment_type_label(plan)
+    else:
+        out["payment_type_label"] = payment_type_label(plan) if plan and plan.get("net_payable") else None
     out["admission_type"], out["admission_label"] = admission_timing(
         doc.get("admission_date"), (plan or {}).get("academic_year")
     )
@@ -102,6 +111,19 @@ async def _rebuild_plan(db: AsyncDatabase, student: dict, daycare: dict | None) 
     not quietly undo a discount the parents were promised.
     """
     plan = student.get("fee_plan") or {}
+    if plan.get("payment_schedule") == MONTH_TO_MONTH:
+        monthly = money((daycare or {}).get("monthly_fee", 0))
+        rebuilt = month_to_month_plan(
+            monthly or money(plan.get("monthly_amount", 0)),
+            plan.get("billing_start") or student.get("admission_date"),
+            plan.get("academic_year"),
+            label=(plan.get("items") or [{}])[0].get("name") or "Daycare fee",
+            previous=plan,
+        )
+        if daycare is not None and not daycare.get("enrolled"):
+            # Daycare stopped: this month stays charged, nothing after it.
+            rebuilt["billing_end"] = rebuilt.get("billing_end") or now_utc().strftime("%Y-%m")
+        return rebuilt
     components: list[dict] = []
     academic_year = plan.get("academic_year") or settings.academic_year
 
@@ -274,7 +296,24 @@ async def create_student(payload: StudentCreate, db: DbDep, user: CurrentUser):
         label = FEE_CATEGORY_LABELS[doc["fee_category"]]
         fee_note = f"{label} — no fee" + (f" ({payload.fee_note})" if payload.fee_note else "")
 
-    if components or agreed_fee is not None:
+    month_by_month = (
+        not free_seat
+        and payload.payment_schedule is not None
+        and payload.payment_schedule.value == MONTH_TO_MONTH
+    )
+    if month_by_month:
+        monthly = payload.monthly_amount or money(doc["daycare"].get("monthly_fee", 0))
+        if not monthly:
+            raise HTTPException(status_code=422, detail="Enter the monthly fee for month-by-month billing")
+        doc["fee_plan"] = encode_dates(
+            month_to_month_plan(
+                monthly,
+                doc["admission_date"],
+                academic_year,
+                label="Daycare fee" if doc["daycare"].get("enrolled") else "Monthly fee",
+            )
+        )
+    elif components or agreed_fee is not None:
         doc["fee_plan"] = encode_dates(
             build_fee_plan(
                 components,
@@ -377,6 +416,16 @@ async def update_student(student_id: str, payload: StudentUpdate, db: DbDep):
             )
         )
 
+    # A child who leaves stops being charged after the current month.
+    plan = existing.get("fee_plan") or {}
+    if (
+        updates.get("status") in ("inactive", "graduated")
+        and "fee_plan" not in updates
+        and plan.get("payment_schedule") == MONTH_TO_MONTH
+        and not plan.get("billing_end")
+    ):
+        updates["fee_plan.billing_end"] = now_utc().strftime("%Y-%m")
+
     # A corrected admission date moves when the fees fall due, but never the
     # total the parents agreed to.
     if "admission_date" in updates and "fee_plan" not in updates:
@@ -447,6 +496,32 @@ async def assign_fee_plan(student_id: str, payload: FeePlanAssign, db: DbDep):
     )
     free_seat = is_free_category(category)
 
+    previous_plan = student.get("fee_plan") or {}
+    if (
+        not free_seat
+        and payload.payment_schedule is not None
+        and payload.payment_schedule.value == MONTH_TO_MONTH
+    ):
+        monthly = payload.monthly_amount or money((student.get("daycare") or {}).get("monthly_fee", 0))
+        if not monthly:
+            raise HTTPException(status_code=422, detail="Enter the monthly fee for month-by-month billing")
+        plan = month_to_month_plan(
+            monthly,
+            previous_plan.get("billing_start") or student.get("admission_date"),
+            academic_year,
+            label="Daycare fee" if (student.get("daycare") or {}).get("enrolled") else "Monthly fee",
+            previous=previous_plan,
+        )
+        updates: dict = {"fee_plan": encode_dates(plan), "updated_at": now_utc()}
+        if previous_plan.get("payment_schedule") != MONTH_TO_MONTH:
+            updates["next_due_override"] = None
+        if payload.fee_category is not None:
+            updates["fee_category"] = payload.fee_category.value
+        doc = await db.students.find_one_and_update(
+            {"_id": student["_id"]}, {"$set": updates}, return_document=True
+        )
+        return await enrich(db, doc)
+
     if not components and payload.agreed_fee is None and not free_seat:
         raise HTTPException(
             status_code=400,
@@ -454,10 +529,13 @@ async def assign_fee_plan(student_id: str, payload: FeePlanAssign, db: DbDep):
                    "provide extra items, or set an agreed fee.",
         )
 
-    previous_schedule = (student.get("fee_plan") or {}).get("payment_schedule")
+    previous_schedule = previous_plan.get("payment_schedule")
     schedule = (
         payload.payment_schedule.value if payload.payment_schedule else previous_schedule
     )
+    if schedule == MONTH_TO_MONTH:
+        # Leaving month-by-month without naming a new type: split the total evenly.
+        schedule = "monthly"
 
     reason = payload.discount_reason
     if free_seat:
@@ -484,6 +562,42 @@ async def assign_fee_plan(student_id: str, payload: FeePlanAssign, db: DbDep):
     doc = await db.students.find_one_and_update(
         {"_id": student["_id"]},
         {"$set": updates},
+        return_document=True,
+    )
+    return await enrich(db, doc)
+
+
+async def _month_to_month_or_409(db: AsyncDatabase, student_id: str) -> dict:
+    student = await get_student_or_404(db, student_id)
+    if (student.get("fee_plan") or {}).get("payment_schedule") != MONTH_TO_MONTH:
+        raise HTTPException(status_code=409, detail="This child is not billed month by month")
+    return student
+
+
+@router.post("/{student_id}/billing-months", response_model=StudentOut, dependencies=[ManageOnly])
+async def set_billing_month(student_id: str, payload: BillingMonthUpdate, db: DbDep):
+    """Mark one month as attending or not attending (month-by-month plans only).
+
+    A month marked not attending is not charged; receipts already issued are
+    untouched, so money paid towards it simply counts towards other months.
+    """
+    student = await _month_to_month_or_409(db, student_id)
+    op = "$pull" if payload.attending else "$addToSet"
+    doc = await db.students.find_one_and_update(
+        {"_id": student["_id"]},
+        {op: {"fee_plan.skipped_months": payload.month}, "$set": {"updated_at": now_utc()}},
+        return_document=True,
+    )
+    return await enrich(db, doc)
+
+
+@router.post("/{student_id}/billing-end", response_model=StudentOut, dependencies=[ManageOnly])
+async def set_billing_end(student_id: str, payload: BillingEndUpdate, db: DbDep):
+    """Stop month-by-month billing after ``end_month`` (null resumes it)."""
+    student = await _month_to_month_or_409(db, student_id)
+    doc = await db.students.find_one_and_update(
+        {"_id": student["_id"]},
+        {"$set": {"fee_plan.billing_end": payload.end_month, "updated_at": now_utc()}},
         return_document=True,
     )
     return await enrich(db, doc)

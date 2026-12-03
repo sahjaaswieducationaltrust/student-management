@@ -202,9 +202,18 @@ class TopUpTests(unittest.TestCase):
             employee_key=self.key, amount=1000, issued_on='2026-08-15', months=13, request_id=str(uuid4())))
         self.assertEqual(r.status_code, 422)
 
-    def test_top_up_keeps_due_instalments_and_spreads_the_rest(self):
+    def paid_salary(self, month, recovered, advance_id):
+        self.db.expenses.rows.append(dict(
+            _id=ObjectId(), category='salary', salary_month=month, amount=6000, status='paid',
+            employee_key=self.key, payee='Hanupama', paid_on=utc(date(int(month[:4]), int(month[5:]), 1)),
+            cancelled=False, advance_recoveries=[{'advance_id': advance_id, 'amount': recovered}],
+            advance_deduction=recovered))
+
+    def test_top_up_keeps_recovered_history_and_spreads_the_rest(self):
         adv = self.issue()  # Sep..Jan 1,000 each
-        r = self.top_up(adv['id'])
+        self.paid_salary('2026-09', 1000.0, adv['id'])
+        self.paid_salary('2026-10', 1000.0, adv['id'])
+        r = self.top_up(adv['id'], issued_on='2026-10-10')
         self.assertEqual(r.status_code, 200, r.text)
         out = r.json()
         self.assertEqual(out['amount'], 10000.0)
@@ -215,7 +224,7 @@ class TopUpTests(unittest.TestCase):
         self.assertEqual(sum(s['amount'] for s in out['schedule']), 10000.0)
         self.assertEqual(len(out['top_ups']), 1)
         register = self.client.get('/api/salary-advances').json()
-        self.assertEqual((register['total_advanced'], register['total_outstanding']), (10000.0, 10000.0))
+        self.assertEqual((register['total_advanced'], register['total_outstanding']), (10000.0, 8000.0))
 
     def test_top_up_is_idempotent_and_guarded(self):
         adv = self.issue()
@@ -230,12 +239,36 @@ class TopUpTests(unittest.TestCase):
                                           payee='Hanupama', paid_on=utc(date(2026, 11, 1)), cancelled=False))
         self.assertEqual(self.top_up(adv['id']).status_code, 409)
 
-    def test_zero_amount_only_changes_months(self):
-        adv = self.issue()
+    def test_missed_instalments_are_re_spread_not_piled_up(self):
+        adv = self.issue()  # Sep..Jan, nothing recovered yet
         out = self.top_up(adv['id'], amount=0, months=2).json()
         self.assertEqual(out['amount'], 5000.0)
         self.assertEqual([(s['month'], s['amount']) for s in out['schedule']],
-                         [('2026-09', 1000.0), ('2026-10', 1000.0), ('2026-11', 1500.0), ('2026-12', 1500.0)])
+                         [('2026-11', 2500.0), ('2026-12', 2500.0)])
+
+    def test_fixed_monthly_amount_queued_after_an_earlier_advance(self):
+        # Deepa: 10,000 at 2,000/month from Oct, then 3,500 more on 7 Oct.
+        first = self.issue(amount=10000, issued_on='2026-09-02')
+        second = self.issue(amount=3500, issued_on='2026-10-07')
+        self.assertEqual(first['schedule'][-1]['month'], '2027-02')
+        out = self.top_up(second['id'], amount=0, issued_on='2026-10-07',
+                          monthly_amount=2000, start_month='2027-03').json()
+        self.assertEqual([(s['month'], s['amount']) for s in out['schedule']],
+                         [('2027-03', 2000.0), ('2027-04', 1500.0)])
+        self.assertEqual(out['top_ups'][-1]['monthly_amount'], 2000.0)
+        # Combined deduction stays at 2,000 a month.
+        for month in ['2026-10', '2026-11', '2026-12', '2027-01', '2027-02', '2027-03', '2027-04', '2027-05']:
+            preview = self.client.post('/api/salary-advances/salary-preview', json=dict(
+                employee_key=self.key, salary_month=month, amount=6000)).json()
+            expected = {'2027-04': 1500.0, '2027-05': 0.0}.get(month, 2000.0)
+            self.assertEqual(preview['deduction'], expected, month)
+            if expected:
+                self.paid_salary(month, expected, first['id'] if month < '2027-03' else second['id'])
+
+    def test_start_month_cannot_be_before_the_date(self):
+        adv = self.issue()
+        r = self.top_up(adv['id'], amount=0, issued_on='2026-10-10', start_month='2026-10')
+        self.assertEqual(r.status_code, 422)
 
     def test_staff_can_top_up_teachers_cannot(self):
         adv = self.issue()

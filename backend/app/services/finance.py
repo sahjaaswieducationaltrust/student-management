@@ -28,7 +28,7 @@ def as_date(value):
 
 
 async def active_fee_students(db):
-    return await db.students.find({'status': 'active'}, {'fee_plan.net_payable': 1}).to_list(None)
+    return await db.students.find({'status': 'active'}, {'fee_plan': 1}).to_list(None)
 
 
 def expense_date(row):
@@ -40,7 +40,9 @@ def expense_date(row):
 
 def agreed_fee_total(students):
     # The dashboard and finance forecast must use the same negotiated net fees.
-    return money(sum(money((s.get('fee_plan') or {}).get('net_payable', 0)) for s in students))
+    # Month-by-month (daycare) plans count only the months charged so far.
+    from .fees import effective_plan
+    return money(sum(money(effective_plan(s.get('fee_plan')).get('net_payable', 0)) for s in students))
 
 
 async def payroll_people(db):

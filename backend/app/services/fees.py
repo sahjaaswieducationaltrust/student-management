@@ -184,7 +184,12 @@ PAYMENT_SCHEDULES: dict[str, int | None] = {
     "monthly": None,  # one per month left in the session
 }
 
+# Not split from a total: each month is charged only once it has started, and
+# only if the child is attending (daycare). See month_to_month_plan().
+MONTH_TO_MONTH = "month_to_month"
+
 PAYMENT_SCHEDULE_LABELS: dict[str, str] = {
+    MONTH_TO_MONTH: "Month by month",
     "full": "Full payment",
     "installments_2": "2 instalments",
     "installments_3": "3 instalments",
@@ -270,6 +275,8 @@ def payment_type_label(plan: dict[str, Any] | None) -> str | None:
     if not plan:
         return None
     chosen = plan.get("payment_schedule")
+    if chosen == MONTH_TO_MONTH:
+        return "Month by month"
     if chosen in PAYMENT_SCHEDULE_LABELS:
         return PAYMENT_SCHEDULE_LABELS[chosen]
     # Older plans follow the class structure; describe what that produced.
@@ -280,6 +287,134 @@ def payment_type_label(plan: dict[str, Any] | None) -> str | None:
     if items and all(i.get("frequency") == "monthly" for i in items):
         return "Monthly"
     return f"{len(installments)} instalments"
+
+
+def _month_key(day: date) -> str:
+    return f"{day.year:04d}-{day.month:02d}"
+
+
+def rate_for_month(plan: dict[str, Any], month: str) -> float:
+    """The monthly amount in force for ``month`` (a rate change applies from its month on)."""
+    rates = sorted(plan.get("rates") or [], key=lambda r: r["from"])
+    amount = money(plan.get("monthly_amount", 0))
+    for rate in rates:
+        if rate["from"] <= month:
+            amount = money(rate["amount"])
+    return amount
+
+
+def month_to_month_plan(
+    monthly_amount: float,
+    start_on: Any,
+    academic_year: str | None = None,
+    label: str = "Daycare fee",
+    previous: dict[str, Any] | None = None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """A plan billed one month at a time.
+
+    Nothing is fixed for the year: a month is charged when it starts, months
+    marked as not attending are skipped, and billing can be stopped. When an
+    existing month-by-month plan is re-saved with a new amount, the new rate
+    applies from the current month on, so months already charged keep theirs.
+    """
+    ay = academic_year or (previous or {}).get("academic_year") or settings.academic_year
+    anchor = academic_year_start(ay)
+    start = as_date(start_on) or anchor
+    start = max(start, anchor)
+    amount = money(max(0.0, monthly_amount))
+    rates = [{"from": _month_key(start), "amount": amount}]
+    skipped: list[str] = []
+    billing_end = None
+    if previous and previous.get("payment_schedule") == MONTH_TO_MONTH:
+        rates = list(previous.get("rates") or rates)
+        skipped = list(previous.get("skipped_months") or [])
+        billing_end = previous.get("billing_end")
+        this_month = _month_key(today or date.today())
+        if rate_for_month(previous, this_month) != amount:
+            rates = [r for r in rates if r["from"] < this_month]
+            rates.append({"from": max(this_month, _month_key(start)), "amount": amount})
+    plan = {
+        "academic_year": ay,
+        "items": [{"name": label, "amount": amount, "frequency": "monthly"}],
+        "payment_schedule": MONTH_TO_MONTH,
+        "monthly_amount": amount,
+        "rates": rates,
+        "billing_start": start,
+        "skipped_months": sorted(set(skipped)),
+        "billing_end": billing_end,
+        "installments": [],
+        "gross": 0.0,
+        "agreed_total": 0.0,
+        "discount": 0.0,
+        "extra": 0.0,
+        "discount_reason": label,
+        "net_payable": 0.0,
+        "generated_at": now_utc(),
+    }
+    return plan
+
+
+def billed_months(plan: dict[str, Any], today: date | None = None) -> list[dict[str, Any]]:
+    """Instalments of a month-by-month plan that have been charged by ``today``."""
+    today = today or date.today()
+    start = as_date(plan.get("billing_start")) or academic_year_start(plan.get("academic_year"))
+    session_end = _shift_month(academic_year_start(plan.get("academic_year")), 12)
+    last = plan.get("billing_end") or "9999-12"
+    skipped = set(plan.get("skipped_months") or [])
+    name = (plan.get("items") or [{}])[0].get("name") or "Monthly fee"
+    rows = []
+    month = date(start.year, start.month, 1)
+    while month < session_end:
+        due = max(month, start)
+        key = _month_key(month)
+        if due > today or key > last:
+            break
+        amount = rate_for_month(plan, key)
+        if key not in skipped and amount > 0:
+            rows.append({
+                "label": f"{_MONTHS[month.month - 1]} {month.year}",
+                "due_date": due,
+                "amount": amount,
+                "items": [{"name": name, "amount": amount, "frequency": "monthly"}],
+            })
+        month = _shift_month(month, 1)
+    return rows
+
+
+def next_month_preview(plan: dict[str, Any], today: date | None = None) -> dict[str, Any] | None:
+    """The next charge a month-by-month plan will raise (not yet owed)."""
+    today = today or date.today()
+    start = as_date(plan.get("billing_start")) or academic_year_start(plan.get("academic_year"))
+    session_end = _shift_month(academic_year_start(plan.get("academic_year")), 12)
+    last = plan.get("billing_end") or "9999-12"
+    skipped = set(plan.get("skipped_months") or [])
+    month = max(date(today.year, today.month, 1), date(start.year, start.month, 1))
+    while month < session_end:
+        due = max(month, start)
+        key = _month_key(month)
+        if key > last:
+            return None
+        if due > today and key not in skipped and rate_for_month(plan, key) > 0:
+            amount = rate_for_month(plan, key)
+            return {"label": f"{_MONTHS[month.month - 1]} {month.year}", "due_date": due,
+                    "amount": amount, "items": [], "paid": 0.0, "balance": amount, "status": "due"}
+        month = _shift_month(month, 1)
+    return None
+
+
+def effective_plan(plan: dict[str, Any] | None, today: date | None = None) -> dict[str, Any]:
+    """The plan as it stands today.
+
+    For a month-by-month plan the instalments and the total are what has been
+    charged so far; any other plan is returned as stored.
+    """
+    plan = plan or {}
+    if plan.get("payment_schedule") != MONTH_TO_MONTH:
+        return plan
+    rows = billed_months(plan, today)
+    total = money(sum(r["amount"] for r in rows))
+    return {**plan, "installments": rows, "net_payable": total, "agreed_total": total, "gross": total}
 
 
 def build_fee_plan(
@@ -301,6 +436,8 @@ def build_fee_plan(
     instalments the parents chose; it changes *when* money falls due, never how
     much.
     """
+    if payment_schedule == MONTH_TO_MONTH:
+        raise ValueError("Month-by-month plans are built with month_to_month_plan()")
     if payment_schedule is not None and payment_schedule not in PAYMENT_SCHEDULES:
         raise ValueError(f"Unknown payment schedule: {payment_schedule}")
     ay = academic_year or settings.academic_year
@@ -356,6 +493,9 @@ def redate_plan(plan: dict[str, Any], start_on: Any, payment_schedule: Any = _KE
     unless a new one is given.
     """
     schedule = plan.get("payment_schedule") if payment_schedule is _KEEP else payment_schedule
+    if schedule == MONTH_TO_MONTH:
+        # Nothing to re-date in bulk: billing simply starts from the new date.
+        return {**plan, "billing_start": as_date(start_on) or plan.get("billing_start")}
     return build_fee_plan(
         plan.get("items") or [],
         academic_year=plan.get("academic_year"),
@@ -468,12 +608,18 @@ def summarise(
     next_due_override: Any = None,
 ) -> dict[str, Any]:
     """Ledger totals for a student."""
-    plan = fee_plan or {}
+    plan = effective_plan(fee_plan)
     installments = plan.get("installments", [])
     net = money(plan.get("net_payable", 0))
     paid = money(total_paid)
     rows = apply_next_due_override(allocate(installments, paid), next_due_override)
     next_due = next((r for r in rows if r["balance"] > 0), None)
+    if next_due is None and plan.get("payment_schedule") == MONTH_TO_MONTH:
+        # Everything charged is settled: show the coming month, which is not owed yet.
+        upcoming = next_month_preview(plan)
+        credit = money(max(0.0, paid - net))
+        if upcoming and credit < upcoming["amount"]:
+            next_due = {**upcoming, "paid": credit, "balance": money(upcoming["amount"] - credit)}
 
     return {
         "academic_year": plan.get("academic_year", settings.academic_year),
