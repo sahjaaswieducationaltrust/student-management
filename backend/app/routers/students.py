@@ -104,6 +104,15 @@ async def enrich(db: AsyncDatabase, doc: dict, paid: float | None = None) -> dic
     return out
 
 
+def plan_start(student: dict, plan: dict | None):
+    """Schedule start: a later agreed start kept on the plan, else the admission date."""
+    admitted = as_date(student.get("admission_date"))
+    agreed = as_date((plan or {}).get("schedule_start"))
+    if agreed and (admitted is None or agreed > admitted):
+        return agreed
+    return student.get("admission_date")
+
+
 async def _rebuild_plan(db: AsyncDatabase, student: dict, daycare: dict | None) -> dict:
     """Regenerate a plan from the class structure plus the daycare add-on.
 
@@ -148,8 +157,9 @@ async def _rebuild_plan(db: AsyncDatabase, student: dict, daycare: dict | None) 
         components,
         academic_year=academic_year,
         discount_reason=plan.get("discount_reason"),
-        start_on=student.get("admission_date"),
+        start_on=plan_start(student, plan),
         payment_schedule=plan.get("payment_schedule"),
+        monthly_amount=plan.get("monthly_amount"),
     )
     if share > 0:
         rebuilt = build_fee_plan(
@@ -157,8 +167,9 @@ async def _rebuild_plan(db: AsyncDatabase, student: dict, daycare: dict | None) 
             academic_year=academic_year,
             discount=money(rebuilt["gross"] * share),
             discount_reason=plan.get("discount_reason"),
-            start_on=student.get("admission_date"),
+            start_on=plan_start(student, plan),
             payment_schedule=plan.get("payment_schedule"),
+            monthly_amount=plan.get("monthly_amount"),
         )
     return rebuilt
 
@@ -314,8 +325,8 @@ async def create_student(payload: StudentCreate, db: DbDep, user: CurrentUser):
             )
         )
     elif components or agreed_fee is not None:
-        doc["fee_plan"] = encode_dates(
-            build_fee_plan(
+        try:
+            plan = build_fee_plan(
                 components,
                 academic_year=academic_year,
                 agreed_total=agreed_fee,
@@ -326,8 +337,11 @@ async def create_student(payload: StudentCreate, db: DbDep, user: CurrentUser):
                     if payload.payment_schedule and not free_seat
                     else None
                 ),
+                monthly_amount=payload.monthly_amount,
             )
-        )
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        doc["fee_plan"] = encode_dates(plan)
 
     try:
         result = await db.students.insert_one(doc)
@@ -542,15 +556,25 @@ async def assign_fee_plan(student_id: str, payload: FeePlanAssign, db: DbDep):
         label = FEE_CATEGORY_LABELS[category]
         reason = f"{label} — no fee" + (f" ({reason})" if reason else "")
 
-    plan = build_fee_plan(
-        components,
-        academic_year=academic_year,
-        agreed_total=0.0 if free_seat else payload.agreed_fee,
-        discount=0 if free_seat else payload.discount,
-        discount_reason=reason,
-        start_on=student.get("admission_date"),
-        payment_schedule=None if free_seat else schedule,
-    )
+    # A fixed monthly amount: from this request, else the one already agreed.
+    monthly_amount = None
+    if schedule == "monthly" and not free_seat:
+        monthly_amount = payload.monthly_amount
+        if monthly_amount is None and previous_schedule == "monthly":
+            monthly_amount = previous_plan.get("monthly_amount")
+    try:
+        plan = build_fee_plan(
+            components,
+            academic_year=academic_year,
+            agreed_total=0.0 if free_seat else payload.agreed_fee,
+            discount=0 if free_seat else payload.discount,
+            discount_reason=reason,
+            start_on=plan_start(student, previous_plan),
+            payment_schedule=None if free_seat else schedule,
+            monthly_amount=monthly_amount,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     updates: dict = {"fee_plan": encode_dates(plan), "updated_at": now_utc()}
     # A next-due date agreed at the desk belonged to the old schedule; once the
     # parents switch payment type, the new schedule's dates apply instead.

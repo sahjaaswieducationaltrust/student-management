@@ -289,8 +289,9 @@ class FeePlanOut(BaseModel):
     academic_year: str
     items: list[FeeComponent] = []
     payment_schedule: PaymentSchedule | None = None
-    # Month-by-month plans only.
+    # Month-by-month plans, and monthly plans with a fixed amount per month.
     monthly_amount: float | None = None
+    schedule_start: date | None = None
     billing_start: date | None = None
     skipped_months: list[str] = []
     billing_end: str | None = None

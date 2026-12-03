@@ -243,6 +243,9 @@ export default function Students() {
                             {s.fee_plan.billing_end ? ` · stopped after ${s.fee_plan.billing_end}` : ' · as attending'}
                           </div>
                         )}
+                        {s.fee_plan?.payment_schedule === 'monthly' && s.fee_plan?.monthly_amount > 0 && (
+                          <div className="cell-sub">{money(s.fee_plan.monthly_amount)}/month</div>
+                        )}
                         {s.fee_plan?.payment_schedule !== 'month_to_month' && s.fee_plan?.installments?.length > 1 && (
                           <div className="cell-sub">
                             {s.fee_plan.installments.length} dues till{' '}

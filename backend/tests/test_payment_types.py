@@ -134,6 +134,68 @@ class PaymentTypeTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/students", json=body).status_code, 422)
 
 
+class FixedMonthlyTests(PaymentTypeTests):
+    """Monthly with a fixed amount: the first instalment carries the rest (kit, earlier months)."""
+
+    def test_aarna_structure(self):
+        # 3,600 a month for 10 months + 7,000 kit = 43,000; joined 15 Aug, pays monthly.
+        child = self.enrol(admission_date="2026-08-15", agreed_fee=48000)
+        self.pay(child["id"], 28600)
+        r = self.client.post(f"/api/students/{child['id']}/fee-plan", json={
+            "agreed_fee": 43000, "payment_schedule": "monthly", "monthly_amount": 3600})
+        self.assertEqual(r.status_code, 200, r.text)
+        out = r.json()
+        rows = [(i["due_date"], i["amount"]) for i in out["fee_plan"]["installments"]]
+        self.assertEqual(rows[0], ("2026-08-15", 17800.0))
+        self.assertEqual([a for _, a in rows[1:]], [3600.0] * 7)
+        self.assertEqual(out["fee_plan"]["monthly_amount"], 3600.0)
+        self.assertEqual(out["fee_summary"]["balance"], 14400.0)  # Dec, Jan, Feb, Mar
+        # Re-saving without the amount keeps it.
+        again = self.client.post(f"/api/students/{child['id']}/fee-plan", json={"agreed_fee": 43000}).json()
+        self.assertEqual(again["fee_plan"]["installments"][1]["amount"], 3600.0)
+
+    def test_thaswika_later_start_is_kept_and_month_end_rule(self):
+        from app.services.fees import allocate, build_fee_plan, summarise
+        from app.utils import encode_dates
+        # Joined 27 Jun; pays 4,000 a month for Jul-Mar = 36,000.
+        child = self.enrol(admission_date="2026-06-27", agreed_fee=41739.13)
+        row = self.db.students.rows[-1]
+        row["fee_plan"] = encode_dates(build_fee_plan(
+            row["fee_plan"]["items"], "2026-27", agreed_total=36000, start_on=date(2026, 7, 1),
+            payment_schedule="monthly", monthly_amount=4000))
+        self.pay(child["id"], 5 * 4000)
+        # Re-saving the agreement keeps the July start and the fixed amount.
+        out = self.client.post(f"/api/students/{child['id']}/fee-plan", json={"agreed_fee": 36000}).json()
+        rows = out["fee_plan"]["installments"]
+        self.assertEqual((rows[0]["due_date"], len(rows), {r["amount"] for r in rows}), ("2026-07-01", 9, {4000.0}))
+        plan = row["fee_plan"] = encode_dates(build_fee_plan(
+            row["fee_plan"]["items"], "2026-27", agreed_total=36000, start_on=date(2026, 7, 1),
+            payment_schedule="monthly", monthly_amount=4000))
+        # December is due during December and overdue from 1 January.
+        from app.services import fees
+        original = fees.date
+        try:
+            def fixed(day):
+                return type("Today", (date,), {"today": classmethod(lambda cls: day)})
+
+            for today, overdue in [(date(2026, 12, 3), 0.0), (date(2026, 12, 31), 0.0), (date(2027, 1, 1), 4000.0),
+                                   (date(2027, 2, 1), 8000.0)]:
+                fees.date = fixed(today)
+                self.assertEqual(summarise(plan, 20000)["overdue_amount"], overdue, today)
+        finally:
+            fees.date = original
+        # Instalment plans keep the usual rule: overdue the day after the due date.
+        three = build_fee_plan([], "2026-27", agreed_total=30000, payment_schedule="installments_3")
+        self.assertEqual([r["status"] for r in allocate(three["installments"], 0, today=date(2026, 8, 2))],
+                         ["overdue", "overdue", "due"])
+
+    def test_amount_that_does_not_fit_is_rejected(self):
+        child = self.enrol(admission_date="2026-08-15", agreed_fee=20000)
+        r = self.client.post(f"/api/students/{child['id']}/fee-plan", json={
+            "agreed_fee": 20000, "payment_schedule": "monthly", "monthly_amount": 3600})
+        self.assertEqual(r.status_code, 422)
+
+
 class _Collection(Collection):
     """Adds the update operators the month-by-month endpoints use."""
 

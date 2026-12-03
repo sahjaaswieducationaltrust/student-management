@@ -12,7 +12,7 @@ proportionally over the schedule when the plan is generated, so payments can be
 allocated straight against the installments (first-due first).
 """
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from ..config import settings
@@ -212,8 +212,13 @@ def split_schedule(
     payment_schedule: str,
     academic_year: str | None = None,
     start_on: Any = None,
+    monthly_amount: float | None = None,
 ) -> list[dict[str, Any]]:
     """Split the agreed total into the instalments the parents chose.
+
+    For a monthly plan, ``monthly_amount`` fixes what is due each month; the
+    first instalment then takes the rest of the total (a kit or one-time
+    charge, or months before the monthly payments began).
 
     Instalments run from the child's start (the joining date, or the start of
     the session) to the end of the session and are spaced evenly across the
@@ -232,11 +237,21 @@ def split_schedule(
     monthly = wanted is None
 
     share = float(int(net / count))
+    fixed = money(monthly_amount) if monthly and monthly_amount else None
+    if fixed is not None:
+        first = money(net - fixed * (count - 1))
+        if first < fixed:
+            raise ValueError(
+                f"{count} months of {fixed:,.2f} come to more than the agreed total of {net:,.2f}"
+            )
     rows = []
     for n in range(count):
         offset = (n * span) // count
         due = first_due if n == 0 else _shift_month(first_month, offset)
-        amount = share if n < count - 1 else money(net - share * (count - 1))
+        if fixed is not None:
+            amount = first if n == 0 else fixed
+        else:
+            amount = share if n < count - 1 else money(net - share * (count - 1))
         label = f"{_MONTHS[due.month - 1]} {due.year}"
         # Receipts prefix the month ("Dec 2026 - Monthly fee"), so it is not repeated here.
         name = "Monthly fee" if monthly else (
@@ -425,6 +440,7 @@ def build_fee_plan(
     discount_reason: str | None = None,
     start_on: Any = None,
     payment_schedule: str | None = None,
+    monthly_amount: float | None = None,
 ) -> dict[str, Any]:
     """Build a student's fee plan.
 
@@ -459,7 +475,10 @@ def build_fee_plan(
         net = money(max(0.0, gross - money(discount)))
 
     if payment_schedule is not None and net > 0:
-        installments = split_schedule(net, payment_schedule, ay, start_on)
+        installments = split_schedule(
+            net, payment_schedule, ay, start_on,
+            monthly_amount if payment_schedule == "monthly" else None,
+        )
     else:
         installments = scale_installments(installments, gross, net, ay, start_on)
 
@@ -467,6 +486,9 @@ def build_fee_plan(
         "academic_year": ay,
         "items": items,
         "payment_schedule": payment_schedule,
+        "monthly_amount": money(monthly_amount) if payment_schedule == "monthly" and monthly_amount else None,
+        # Where the schedule starts (admission date, or a later agreed start).
+        "schedule_start": as_date(start_on),
         "installments": installments,
         "gross": gross,
         "agreed_total": net,
@@ -503,11 +525,32 @@ def redate_plan(plan: dict[str, Any], start_on: Any, payment_schedule: Any = _KE
         discount_reason=plan.get("discount_reason"),
         start_on=start_on,
         payment_schedule=schedule,
+        # A fixed monthly amount belongs to the monthly type; it is kept on re-dating.
+        monthly_amount=plan.get("monthly_amount") if schedule == "monthly" else None,
     )
 
 
+def overdue_from(due_date: date, within_month: bool) -> date:
+    """First day an unpaid instalment counts as overdue.
+
+    Monthly payers settle a month's fee at any time during that month, so for
+    them it becomes overdue on the 1st of the next month (December's fee on
+    1 January). Other instalments are overdue the day after they fall due.
+    """
+    if within_month:
+        return _shift_month(date(due_date.year, due_date.month, 1), 1)
+    return due_date + timedelta(days=1)
+
+
+def pays_within_month(plan: dict[str, Any] | None) -> bool:
+    return (plan or {}).get("payment_schedule") in ("monthly", MONTH_TO_MONTH)
+
+
 def allocate(
-    installments: list[dict[str, Any]], amount_paid: float, today: date | None = None
+    installments: list[dict[str, Any]],
+    amount_paid: float,
+    today: date | None = None,
+    within_month: bool = False,
 ) -> list[dict[str, Any]]:
     """Spread ``amount_paid`` across the schedule, earliest due date first."""
     today = today or date.today()
@@ -525,7 +568,7 @@ def allocate(
 
         if balance <= 0.004:
             status = "paid"
-        elif due_date and due_date < today:
+        elif due_date and today >= overdue_from(due_date, within_month):
             status = "overdue"
         elif paid > 0:
             status = "partial"
@@ -612,7 +655,9 @@ def summarise(
     installments = plan.get("installments", [])
     net = money(plan.get("net_payable", 0))
     paid = money(total_paid)
-    rows = apply_next_due_override(allocate(installments, paid), next_due_override)
+    rows = apply_next_due_override(
+        allocate(installments, paid, within_month=pays_within_month(plan)), next_due_override
+    )
     next_due = next((r for r in rows if r["balance"] > 0), None)
     if next_due is None and plan.get("payment_schedule") == MONTH_TO_MONTH:
         # Everything charged is settled: show the coming month, which is not owed yet.
