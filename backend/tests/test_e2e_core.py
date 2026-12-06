@@ -19,7 +19,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
-assert settings.mongodb_db == "preschool_e2e_temp", settings.mongodb_db
+# Never write to the school's real database. In a shared test run the settings
+# may already be loaded with the real name, so the env var above has no effect.
+if settings.mongodb_db != "preschool_e2e_temp":
+    raise RuntimeError(f"Refusing to run: database is {settings.mongodb_db!r}, not the throwaway test database")
 print(f"Test database: {settings.mongodb_db}  (real data untouched)\n")
 
 failures = []
